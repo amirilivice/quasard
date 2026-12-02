@@ -19,6 +19,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .config import ROOT, LlmCfg
+from .reply_marks import in_open_mark, split_mark
 
 log = logging.getLogger("llm")
 
@@ -51,8 +52,11 @@ class SentenceSplitter:
         out = []
         while True:
             need = self.first_min if self.count == 0 else 2
-            cut = next((m.end() for m in _SENT_END.finditer(self.buf) if len(self.buf[:m.end()].strip()) >= need),
-                       None)
+            cut = next((
+                m.end() for m in _SENT_END.finditer(self.buf)
+                if len(self.buf[:m.end()].strip()) >= need
+                and (m.group(1) != "\n" or not in_open_mark(self.buf[:m.start()]))
+            ), None)
             if cut is None and len(self.buf) > self.soft_max:
                 soft = [s for s in _SOFT_END.finditer(self.buf) if s.end() >= 30]
                 if soft:
@@ -110,6 +114,9 @@ class Dialog:
         return [{"role": "system", "content": system}, *hist, {"role": "user", "content": text}]
 
     def _remember(self, key: str, text: str, answer: str) -> None:
+        answer, _ = split_mark(answer)
+        if not answer:
+            return
         hist = self._history.setdefault(key, [])
         hist += [{"role": "user", "content": text}, {"role": "assistant", "content": answer}]
         del hist[: max(0, len(hist) - 2 * self.cfg.history_turns)]

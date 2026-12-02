@@ -67,8 +67,11 @@ class LlmCfg:
     filler_every_ms: int = 7000
     fillers: list[str] = field(default_factory=lambda: ["Секунду.", "Сейчас посмотрю.", "Ещё ищу.", "Почти готово."])
     filler_max: int = 3
-    # Продолжать слушать после ответа, если ответ заканчивается вопросом
+    # Продолжать слушать после ответа модели по правилу listen_mode
     listen_after_question: bool = True
+    listen_mode: str = "question"  # question | mark
+    followup_max: int = 3
+    followup_grace_s: float = 10.0
     # Сколько ждать окончания ответа LLM после готовности первой озвученной фразы (для полного текста карточки)
     hold_response_ms: int = 400
     # Файл с системным промптом (относительно корня проекта). Если есть — перекрывает system_prompt
