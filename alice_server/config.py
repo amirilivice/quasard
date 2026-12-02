@@ -45,6 +45,7 @@ class AsrCfg:
     max_utterance_ms: int = 10000
     no_speech_timeout_ms: int = 5000  # если речи так и не было
     partial_interval_ms: int = 300
+    partial_asr_interval_ms: int = 1200  # распознавание во время речи
 
 
 @dataclass

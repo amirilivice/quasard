@@ -54,6 +54,7 @@ class VoiceRequest:
     started: float = field(default_factory=time.monotonic)
     finalized: bool = False
     partial_no: int = 0
+    partial_task: asyncio.Task | None = None
 
 
 class Services:
@@ -100,19 +101,21 @@ class UniproxySession:
         self._traffic.write(json.dumps(rec, ensure_ascii=False) + "\n")
         self._traffic.flush()
 
-    async def send_json(self, msg: dict) -> None:
+    async def send_json(self, msg: dict, *, partial: VoiceRequest | None = None) -> None:
         """Отправка сообщения сервера. Внутри всё в JSON-формате 1.56; для прошивок 3.x — в proto."""
-        self._log_traffic("out", msg)
-        if self.proto:
-            pm = aliceapi.server_to_proto(msg)
-            if pm is None:
-                return
-            data = aliceapi.encode_server(pm)
-            async with self._send_lock:
-                await self.ws.send_bytes(data)
-            return
         async with self._send_lock:
-            await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
+            # Повторно проверяем состояние после ожидания очереди WebSocket.
+            if partial is not None:
+                if partial.finalized:
+                    return
+                partial.partial_no += 1
+            self._log_traffic("out", msg)
+            if self.proto:
+                pm = aliceapi.server_to_proto(msg)
+                if pm is not None:
+                    await self.ws.send_bytes(aliceapi.encode_server(pm))
+            else:
+                await self.ws.send_text(json.dumps(msg, ensure_ascii=False))
 
     async def send_bytes(self, data: bytes) -> None:
         async with self._send_lock:
@@ -277,18 +280,36 @@ class UniproxySession:
         self._spawn(self._partials_loop(req))
 
     async def _partials_loop(self, req: VoiceRequest) -> None:
-        """Пустые промежуточные ASR.Result + страховка по времени (как делает uniproxy)."""
+        """Пустые ASR.Result до начала речи, распознавание во время речи и страховка по времени."""
         interval = self.cfg.asr.partial_interval_ms / 1000
-        hard_limit = self.cfg.asr.max_utterance_ms / 1000 + 3
+        asr_interval = self.cfg.asr.partial_asr_interval_ms / 1000
+        deadline = req.started + self.cfg.asr.max_utterance_ms / 1000 + 3
         while not req.finalized:
-            await asyncio.sleep(interval)
+            speech = req.detector.speech_started
+            delay = asr_interval if speech else interval
+            await asyncio.sleep(min(delay, max(0, deadline - time.monotonic())))
             if req.finalized:
                 return
-            if time.monotonic() - req.started > hard_limit:
+            if time.monotonic() >= deadline:
                 await self._finalize_voice(req, reason="timeout")
                 return
-            await self.send_json(P.asr_result(req.ref, "", req.partial_no, False, req.detector.duration_ms))
-            req.partial_no += 1
+            if not req.detector.speech_started:
+                await self.send_json(P.asr_result(req.ref, "", req.partial_no, False, req.detector.duration_ms),
+                                     partial=req)
+                continue
+            if not speech or (req.partial_task is not None and not req.partial_task.done()):
+                continue
+            pcm = req.detector.speech_only(req.decoder.pcm)
+            req.partial_task = self._spawn(self._send_partial(req, pcm, req.detector.duration_ms))
+
+    async def _send_partial(self, req: VoiceRequest, pcm, duration_ms: int) -> None:
+        try:
+            text = _strip_wake_word(await self.svc.recognizer.transcribe(pcm))
+        except Exception:
+            log.exception("Ошибка промежуточного ASR")
+            return
+        if text and not req.finalized:
+            await self.send_json(P.asr_result(req.ref, text, req.partial_no, False, duration_ms), partial=req)
 
     async def _on_stream_control(self, sc: dict) -> None:
         stream_id = sc.get("streamId")

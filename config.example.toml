@@ -22,6 +22,7 @@ vad_silence_ms = 700      # пауза, после которой фраза с�
 vad_threshold = 0.5
 max_utterance_ms = 10000
 no_speech_timeout_ms = 5000
+partial_asr_interval_ms = 1200  # интервал распознавания накопленной речи, мс
 
 [llm]
 # Любой OpenAI-совместимый API со стримингом. Groq (бесплатно): ключ на https://console.groq.com/keys
