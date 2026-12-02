@@ -19,16 +19,20 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import aliceapi, intents, music, protocol as P
+from . import agent, aliceapi, intents, music, protocol as P
 from .asr import EndpointDetector, Recognizer
 from .audio import OggOpusStreamEncoder, OpusStreamDecoder, frame_stream, parse_stream_frame, split_ogg_pages
 from .config import Config
 from .llm import Dialog
 from .music import Music
+from .reply_marks import split_mark
 from .tts import Synthesizer
 
 log = logging.getLogger("uniproxy")
@@ -40,6 +44,10 @@ STREAM_SPOTTER_END = 2
 # CANCEL=7, NO_SPEECH=8
 REASON_CANCEL = 7
 REASON_NO_SPEECH = 8
+
+
+class _Filler(str):
+    """Подводка, с которой можно сразу начать озвучку."""
 
 
 @dataclass
@@ -65,7 +73,9 @@ class Services:
         self.dialog = Dialog(cfg.llm, cfg.device.timezone)
         self.tts = Synthesizer(cfg.tts, cfg.data_path)
         self.music = Music(cfg.music, cfg.data_path)
+        self.spotify = agent.SpotifyTools(cfg) if cfg.spotify.enabled else None
         self.connections: dict[str, set["UniproxySession"]] = {}
+        self.followups: dict[str, tuple[int, float]] = {}
 
 
 class UniproxySession:
@@ -356,6 +366,13 @@ class UniproxySession:
 
     async def _music_command(self, request_id: str, action: str, query: str) -> tuple[str, list[dict]]:
         """Голосовая музыкальная команда -> (что сказать, директивы)."""
+        if self.svc.spotify is not None:
+            try:
+                await self.svc.spotify.command(action)
+                return "", []
+            except (RuntimeError, OSError, ValueError) as exc:
+                log.warning("Команда Spotify %s: %s", action, exc)
+                return "Spotify недоступен.", []
         m = self.svc.music
         if action == "pause":
             return "", [P.client_action("player_pause", {"smooth": True})]
@@ -400,6 +417,16 @@ class UniproxySession:
         seq = int(hdr.get("sequence_number") or 0)
         name = event.get("name") or ""
         log.info("server_action от станции: %s", name)
+        if (self.svc.spotify is not None and self.cfg.spotify.button_toggle
+                and name == "@@mm_semantic_frame" and not (event.get("payload") or {})):
+            source = payload.get("event_source") or {}
+            if source.get("source") == "Hardware" and source.get("event") == "Click":
+                try:
+                    await self.svc.spotify.toggle()
+                except (RuntimeError, OSError, ValueError) as exc:
+                    log.warning("Кнопка Spotify: %s", exc)
+            await self._respond_empty(ref, payload)
+            return
         directives: list[dict] = []
         m = self.svc.music
         try:
@@ -435,39 +462,114 @@ class UniproxySession:
 
     # ------------------------------------------------------------ ответ
 
+    def _may_follow_up(self, text: str, mark: str | None) -> bool:
+        cfg = self.cfg.llm
+        chain, _ = self.svc.followups.get(self.device_id, (0, 0.0))
+        if chain >= cfg.followup_max:
+            return False
+        if cfg.listen_mode == "mark":
+            return mark == "listen"
+        return text.rstrip().endswith("?")
+
+    def _note_follow_up(self, answer_ends_at: float) -> None:
+        chain, _ = self.svc.followups.get(self.device_id, (0, 0.0))
+        self.svc.followups[self.device_id] = (chain + 1, answer_ends_at + self.cfg.llm.followup_grace_s)
+        log.info("Дослушиваю после ответа (%d из %d подряд)", chain + 1, self.cfg.llm.followup_max)
+
     async def _answer(self, ref: str, request_id: str, seq: int, text: str) -> None:
+        _, until = self.svc.followups.get(self.device_id, (0, 0.0))
+        if time.monotonic() > until:
+            self.svc.followups.pop(self.device_id, None)
         if not text.strip():
             await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, "", speech=""))
             return
         intent = intents.match(text)
+        spotify = self.svc.spotify
         if intent is not None:
+            if spotify is not None and not (intent.text or intent.directives or intent.reset_dialog):
+                try:
+                    await spotify.pause_if_playing()
+                except (RuntimeError, OSError, ValueError) as exc:
+                    log.warning("Пауза Spotify по стоп-слову: %s", exc)
             if intent.reset_dialog:
                 self.svc.dialog.reset(self.device_id)
             await self._speak_sentences(ref, request_id, seq, _aiter([intent.text] if intent.text else []),
                                         intent.directives, listen_on_question=False)
             return
         music_cmd = intents.match_music(text)
-        if music_cmd and music_cmd[0] in ("like", "dislike") and self.device_id not in self.svc.music.sessions:
+        if (spotify is None and music_cmd and music_cmd[0] in ("like", "dislike")
+                and self.device_id not in self.svc.music.sessions):
             music_cmd = None  # «мне нравится» без играющей музыки — обычный разговор
-        if music_cmd is not None:
+        if music_cmd is not None and (spotify is None or music_cmd[0] in ("pause", "resume", "next", "prev")):
             speech, directives = await self._music_command(request_id, *music_cmd)
             await self._speak_sentences(ref, request_id, seq, _aiter([speech] if speech else []), directives,
                                         listen_on_question=False)
             return
 
-        async def llm_sentences():
-            try:
-                async for s in self.svc.dialog.stream(self.device_id, text):
-                    yield s
-            except Exception:
-                log.exception("Ошибка LLM")
-                yield "Извините, мой мозг сейчас недоступен."
+        if spotify is not None and (not music_cmd or music_cmd[0] == "search"):
+            if label := await spotify.fast_music(text):
+                self.svc.dialog.remember_played(self.device_id, text, label)
+                self.svc.followups.pop(self.device_id, None)
+                await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, "", speech=""))
+                return
 
-        await self._speak_sentences(ref, request_id, seq, llm_sentences(), [],
-                                    listen_on_question=self.cfg.llm.listen_after_question)
+        cfg = self.cfg.agent
+        music_tools = spotify is not None and (cfg.enabled or music_cmd is not None
+                                              or agent.MUSIC_COMMAND.match(text) is not None)
+        with agent.begin_turn() if cfg.enabled or music_tools else nullcontext() as turn:
+            stream = None
+            if turn is not None:
+                tools = agent.available_tools(cfg) if cfg.enabled else []
+                execute = partial(agent.execute, cfg=cfg, device=self.cfg.device,
+                                  spotify=spotify if music_tools else None)
+                system = agent.WORLD if cfg.enabled else ""
+                played = None
+                if music_tools:
+                    tools += agent.SPOTIFY_TOOLS
+                    system += "\n" + agent.SPOTIFY_WORLD + "\n" + spotify.system_context()
+                    played = lambda: turn.played
+                stream = self.svc.dialog.stream_tools(self.device_id, text, tools, execute, extra_system=system,
+                                                      max_rounds=cfg.max_rounds, played=played)
+            marked_sentences: list[str] = []
+            sentences = _strip_marks(self._llm_sentences(text, stream), marked_sentences)
+            await self._speak_sentences(ref, request_id, seq, sentences, turn.directives if turn else [],
+                                        listen_on_question=self.cfg.llm.listen_after_question,
+                                        marked_sentences=marked_sentences, agent_turn=turn)
+            if turn is not None and (turn.silent or turn.played):
+                self.svc.followups.pop(self.device_id, None)
+
+    async def _llm_sentences(self, text: str, stream: AsyncIterator[str] | None = None) -> AsyncIterator[str]:
+        cfg = self.cfg.llm
+        started = time.monotonic()
+        try:
+            if stream is None:
+                stream = self.svc.dialog.stream(self.device_id, text)
+            async with aclosing(stream):
+                if cfg.filler_after_ms > 0 and cfg.fillers and cfg.filler_max > 0:
+                    first = asyncio.create_task(anext(stream))
+                    try:
+                        for i in range(cfg.filler_max):
+                            due = started + (cfg.filler_after_ms + i * cfg.filler_every_ms) / 1000
+                            done, _ = await asyncio.wait({first}, timeout=max(0.0, due - time.monotonic()))
+                            if done:
+                                break
+                            yield _Filler(cfg.fillers[i % len(cfg.fillers)])
+                        yield await first
+                    except StopAsyncIteration:
+                        return
+                    finally:
+                        if not first.done():
+                            first.cancel()
+                        await asyncio.gather(first, return_exceptions=True)
+                async for s in stream:
+                    yield s
+        except Exception:
+            log.exception("Ошибка LLM")
+            yield "Извините, мой мозг сейчас недоступен."
 
     async def _speak_sentences(self, ref: str, request_id: str, seq: int, sentences, directives: list[dict],
-                               listen_on_question: bool) -> None:
+                               listen_on_question: bool, marked_sentences: list[str] | None = None,
+                               agent_turn: agent.TurnState | None = None) -> None:
         """Конвейер: фразы (из LLM) -> TTS -> один непрерывный Ogg/Opus поток к станции.
 
         Vins.VinsResponse уходит, когда готов звук первой фразы; если LLM к этому моменту
@@ -479,9 +581,10 @@ class UniproxySession:
 
         async def producer():
             try:
-                async for s in sentences:
-                    collected.append(s)
-                    await queue.put(s)
+                async with aclosing(sentences):
+                    async for s in sentences:
+                        collected.append(s)
+                        await queue.put(s)
             finally:
                 llm_done.set()
                 await queue.put(None)
@@ -489,8 +592,16 @@ class UniproxySession:
         prod = self._spawn(producer())
         enc = None
         sid = 0
+        listen = False
+        t_audio = 0.0  # начало отправки звука
+        audio_sec = 0.0  # длительность фраз и пауз
+        sent = 0
         try:
             while (s := await queue.get()) is not None:
+                if agent_turn is not None and agent_turn.silent:
+                    break
+                if agent_turn is not None and enc is not None:
+                    sent = await self._push_late(directives, sent)
                 try:
                     pcm, rate = await self.svc.tts.synth_pcm(s)
                 except Exception:
@@ -498,30 +609,53 @@ class UniproxySession:
                     continue
                 if not pcm.size:
                     continue
+                if agent_turn is not None and agent_turn.silent:
+                    break
                 if enc is None:
-                    try:
-                        await asyncio.wait_for(llm_done.wait(), self.cfg.llm.hold_response_ms / 1000)
-                    except asyncio.TimeoutError:
-                        pass
+                    filler = isinstance(s, _Filler)
+                    if not filler:
+                        try:
+                            await asyncio.wait_for(llm_done.wait(), self.cfg.llm.hold_response_ms / 1000)
+                        except asyncio.TimeoutError:
+                            pass
                     text = " ".join(collected)
-                    listen = listen_on_question and llm_done.is_set() and text.rstrip().endswith("?")
-                    await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, text, speech=text,
-                                                         directives=directives, should_listen=listen))
+                    _, mark = split_mark(" ".join(marked_sentences or []))
+                    listen = (not filler and listen_on_question and llm_done.is_set()
+                              and self._may_follow_up(text, mark))
+                    response = P.vins_response(ref, request_id, self.session_id, seq, text, speech=text,
+                                               directives=directives, should_listen=listen)
+                    sent = len(directives)
+                    await self.send_json(response)
                     sid = self._next_out_stream
                     self._next_out_stream += 2
                     await self.send_json(P.tts_speak(ref, sid))
                     enc = OggOpusStreamEncoder()
+                    t_audio = time.monotonic()
                 else:
                     await self._send_audio(sid, enc.silence(0.12))
+                    audio_sec += 0.12
                 await self._send_audio(sid, enc.add(pcm, rate))
+                audio_sec += pcm.size / rate
         finally:
             prod.cancel()
+            await asyncio.gather(prod, return_exceptions=True)
         if enc is None:  # нечего озвучивать (например, команда громкости)
-            await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, " ".join(collected),
+            text = "" if agent_turn is not None and agent_turn.silent else " ".join(collected)
+            await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, text,
                                                  speech="", directives=directives))
             return
+        if agent_turn is not None:
+            await self._push_late(directives, sent)
         await self._send_audio(sid, enc.close())
         await self.send_json(P.stream_control(sid))
+        if listen:
+            self._note_follow_up(max(t_audio + audio_sec, time.monotonic()))
+
+    async def _push_late(self, directives: list[dict], sent: int) -> int:
+        pending = directives[sent:]
+        if pending:
+            await self.send_json(P.push_directives(pending))
+        return sent + len(pending)
 
     async def _send_audio(self, sid: int, data: bytes) -> None:
         for chunk in split_ogg_pages(data):
@@ -542,6 +676,19 @@ class UniproxySession:
 async def _aiter(items):
     for x in items:
         yield x
+
+
+async def _strip_marks(sentences: AsyncIterator[str], marked_sentences: list[str]) -> AsyncIterator[str]:
+    async with aclosing(sentences):
+        async for sentence in sentences:
+            if isinstance(sentence, _Filler):
+                yield sentence
+                continue
+            clean, _ = split_mark(sentence)
+            if clean != sentence:
+                marked_sentences.append(sentence)
+            if clean:
+                yield clean
 
 
 _WAKE_RE = re.compile(r"^\s*(слушай,?\s+)?(алиса|алис|олиса|малиса|яндекс)[\s,.!?]*", re.I)
