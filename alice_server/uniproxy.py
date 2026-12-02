@@ -19,6 +19,8 @@ import logging
 import re
 import time
 import uuid
+from collections.abc import AsyncIterator
+from contextlib import aclosing
 from dataclasses import dataclass, field
 
 from fastapi import WebSocket, WebSocketDisconnect
@@ -40,6 +42,10 @@ STREAM_SPOTTER_END = 2
 # CANCEL=7, NO_SPEECH=8
 REASON_CANCEL = 7
 REASON_NO_SPEECH = 8
+
+
+class _Filler(str):
+    """Подводка, с которой можно сразу начать озвучку."""
 
 
 @dataclass
@@ -455,16 +461,35 @@ class UniproxySession:
                                         listen_on_question=False)
             return
 
-        async def llm_sentences():
-            try:
-                async for s in self.svc.dialog.stream(self.device_id, text):
-                    yield s
-            except Exception:
-                log.exception("Ошибка LLM")
-                yield "Извините, мой мозг сейчас недоступен."
-
-        await self._speak_sentences(ref, request_id, seq, llm_sentences(), [],
+        await self._speak_sentences(ref, request_id, seq, self._llm_sentences(text), [],
                                     listen_on_question=self.cfg.llm.listen_after_question)
+
+    async def _llm_sentences(self, text: str) -> AsyncIterator[str]:
+        cfg = self.cfg.llm
+        started = time.monotonic()
+        try:
+            async with aclosing(self.svc.dialog.stream(self.device_id, text)) as stream:
+                if cfg.filler_after_ms > 0 and cfg.fillers and cfg.filler_max > 0:
+                    first = asyncio.create_task(anext(stream))
+                    try:
+                        for i in range(cfg.filler_max):
+                            due = started + (cfg.filler_after_ms + i * cfg.filler_every_ms) / 1000
+                            done, _ = await asyncio.wait({first}, timeout=max(0.0, due - time.monotonic()))
+                            if done:
+                                break
+                            yield _Filler(cfg.fillers[i % len(cfg.fillers)])
+                        yield await first
+                    except StopAsyncIteration:
+                        return
+                    finally:
+                        if not first.done():
+                            first.cancel()
+                        await asyncio.gather(first, return_exceptions=True)
+                async for s in stream:
+                    yield s
+        except Exception:
+            log.exception("Ошибка LLM")
+            yield "Извините, мой мозг сейчас недоступен."
 
     async def _speak_sentences(self, ref: str, request_id: str, seq: int, sentences, directives: list[dict],
                                listen_on_question: bool) -> None:
@@ -479,9 +504,10 @@ class UniproxySession:
 
         async def producer():
             try:
-                async for s in sentences:
-                    collected.append(s)
-                    await queue.put(s)
+                async with aclosing(sentences):
+                    async for s in sentences:
+                        collected.append(s)
+                        await queue.put(s)
             finally:
                 llm_done.set()
                 await queue.put(None)
@@ -499,12 +525,14 @@ class UniproxySession:
                 if not pcm.size:
                     continue
                 if enc is None:
-                    try:
-                        await asyncio.wait_for(llm_done.wait(), self.cfg.llm.hold_response_ms / 1000)
-                    except asyncio.TimeoutError:
-                        pass
+                    filler = isinstance(s, _Filler)
+                    if not filler:
+                        try:
+                            await asyncio.wait_for(llm_done.wait(), self.cfg.llm.hold_response_ms / 1000)
+                        except asyncio.TimeoutError:
+                            pass
                     text = " ".join(collected)
-                    listen = listen_on_question and llm_done.is_set() and text.rstrip().endswith("?")
+                    listen = not filler and listen_on_question and llm_done.is_set() and text.rstrip().endswith("?")
                     await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, text, speech=text,
                                                          directives=directives, should_listen=listen))
                     sid = self._next_out_stream
@@ -516,6 +544,7 @@ class UniproxySession:
                 await self._send_audio(sid, enc.add(pcm, rate))
         finally:
             prod.cancel()
+            await asyncio.gather(prod, return_exceptions=True)
         if enc is None:  # нечего озвучивать (например, команда громкости)
             await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, " ".join(collected),
                                                  speech="", directives=directives))

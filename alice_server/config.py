@@ -49,7 +49,7 @@ class AsrCfg:
 
 @dataclass
 class LlmCfg:
-    # Любой OpenAI-совместимый API со стримингом. По умолчанию — бесплатный тариф Groq
+    # Любой OpenAI-совместимый API. По умолчанию — бесплатный тариф Groq
     # (ключ: https://console.groq.com/keys). "echo" — отладка без LLM.
     base_url: str = "https://api.groq.com/openai/v1"
     api_key: str = ""
@@ -61,6 +61,12 @@ class LlmCfg:
     history_ttl_s: int = 300
     # Доп. поля запроса (например, выключить «размышления» Qwen). Если сервер их не примет — уберутся сами.
     extra_body: dict = field(default_factory=lambda: {"reasoning_effort": "none"})
+    stream: bool = True
+    hedge_after_s: float = 0.0
+    filler_after_ms: int = 0
+    filler_every_ms: int = 7000
+    fillers: list[str] = field(default_factory=lambda: ["Секунду.", "Сейчас посмотрю.", "Ещё ищу.", "Почти готово."])
+    filler_max: int = 3
     # Продолжать слушать после ответа, если ответ заканчивается вопросом
     listen_after_question: bool = True
     # Сколько ждать окончания ответа LLM после готовности первой озвученной фразы (для полного текста карточки)
@@ -135,7 +141,7 @@ def _coerce(value: str, typ):
         return int(value)
     if typ is float or typ == "float":
         return float(value)
-    if typ is dict or typ == "dict":
+    if typ is dict or typ in ("dict", "list[str]"):
         import json
 
         return json.loads(value)

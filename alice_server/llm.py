@@ -1,10 +1,11 @@
-"""Диалог с LLM через OpenAI-совместимый Chat Completions API со стримингом.
+"""Диалог с LLM через OpenAI-совместимый Chat Completions API.
 
 Ответ режется на фразы по знакам препинания, чтобы озвучка начиналась с первой фразы,
 пока модель ещё пишет остальное.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
@@ -114,23 +115,62 @@ class Dialog:
         del hist[: max(0, len(hist) - 2 * self.cfg.history_turns)]
         self._last[key] = time.time()
 
+    async def _post(self, url: str, body: dict, headers: dict) -> httpx.Response:
+        async def fetch():
+            return await self._client.post(url, json=body, headers=headers)
+
+        if self.cfg.hedge_after_s <= 0:
+            return await fetch()
+
+        primary = asyncio.create_task(fetch())
+        tasks = [primary]
+        try:
+            done, _ = await asyncio.wait(tasks, timeout=self.cfg.hedge_after_s)
+            if primary in done:
+                return primary.result()
+            tasks.append(asyncio.create_task(fetch()))
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            return next(task for task in tasks if task in done).result()
+        finally:
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     async def _tokens(self, messages: list[dict]) -> AsyncIterator[str]:
         body: dict = {
             "model": self.cfg.model,
             "messages": messages,
             "temperature": self.cfg.temperature,
             "max_tokens": self.cfg.max_tokens,
-            "stream": True,
         }
-        if self._extra_ok:
+        using_extra = self._extra_ok and bool(self.cfg.extra_body)
+        if using_extra:
             body.update(self.cfg.extra_body)
+        body["stream"] = self.cfg.stream
         url = self.cfg.base_url.rstrip("/") + "/chat/completions"
         headers = {"Authorization": f"Bearer {self.cfg.api_key or os.environ.get('GROQ_API_KEY', 'none')}"}
+        if not self.cfg.stream:
+            r = await self._post(url, body, headers)
+            if r.status_code == 400 and using_extra:
+                self._disable_extra(r.text)
+                async for token in self._tokens(messages):
+                    yield token
+                return
+            if r.status_code >= 400:
+                raise RuntimeError(f"LLM HTTP {r.status_code}: {r.text[:300]}")
+            try:
+                data = r.json()
+            except ValueError as exc:
+                raise RuntimeError(f"LLM: не JSON в ответе: {r.text[:200]}") from exc
+            msg = (data.get("choices") or [{}])[0].get("message") or {}
+            if content := msg.get("content"):
+                yield content
+            return
+
         async with self._client.stream("POST", url, json=body, headers=headers) as r:
-            if r.status_code == 400 and self._extra_ok and self.cfg.extra_body:
-                err = (await r.aread()).decode(errors="replace")
-                log.warning("Сервер не принял extra_body (%s), повторяю без него: %.200s", list(self.cfg.extra_body), err)
-                self._extra_ok = False
+            if r.status_code == 400 and using_extra:
+                self._disable_extra((await r.aread()).decode(errors="replace"))
                 async for t in self._tokens(messages):
                     yield t
                 return
@@ -148,6 +188,10 @@ class Dialog:
                     continue
                 if delta.get("content"):  # reasoning_content и т.п. пропускаем
                     yield delta["content"]
+
+    def _disable_extra(self, error: str) -> None:
+        log.warning("Сервер не принял extra_body (%s), повторяю без него: %.200s", list(self.cfg.extra_body), error)
+        self._extra_ok = False
 
     async def stream(self, key: str, text: str) -> AsyncIterator[str]:
         """Отдаёт фразы ответа по мере генерации (уже очищенные для озвучки)."""
