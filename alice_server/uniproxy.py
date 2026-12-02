@@ -73,6 +73,7 @@ class Services:
         self.dialog = Dialog(cfg.llm, cfg.device.timezone)
         self.tts = Synthesizer(cfg.tts, cfg.data_path)
         self.music = Music(cfg.music, cfg.data_path)
+        self.spotify = agent.SpotifyTools(cfg) if cfg.spotify.enabled else None
         self.connections: dict[str, set["UniproxySession"]] = {}
         self.followups: dict[str, tuple[int, float]] = {}
 
@@ -365,6 +366,13 @@ class UniproxySession:
 
     async def _music_command(self, request_id: str, action: str, query: str) -> tuple[str, list[dict]]:
         """Голосовая музыкальная команда -> (что сказать, директивы)."""
+        if self.svc.spotify is not None:
+            try:
+                await self.svc.spotify.command(action)
+                return "", []
+            except (RuntimeError, OSError, ValueError) as exc:
+                log.warning("Команда Spotify %s: %s", action, exc)
+                return "Spotify недоступен.", []
         m = self.svc.music
         if action == "pause":
             return "", [P.client_action("player_pause", {"smooth": True})]
@@ -409,6 +417,16 @@ class UniproxySession:
         seq = int(hdr.get("sequence_number") or 0)
         name = event.get("name") or ""
         log.info("server_action от станции: %s", name)
+        if (self.svc.spotify is not None and self.cfg.spotify.button_toggle
+                and name == "@@mm_semantic_frame" and not (event.get("payload") or {})):
+            source = payload.get("event_source") or {}
+            if source.get("source") == "Hardware" and source.get("event") == "Click":
+                try:
+                    await self.svc.spotify.toggle()
+                except (RuntimeError, OSError, ValueError) as exc:
+                    log.warning("Кнопка Spotify: %s", exc)
+            await self._respond_empty(ref, payload)
+            return
         directives: list[dict] = []
         m = self.svc.music
         try:
@@ -466,34 +484,58 @@ class UniproxySession:
             await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, "", speech=""))
             return
         intent = intents.match(text)
+        spotify = self.svc.spotify
         if intent is not None:
+            if spotify is not None and not (intent.text or intent.directives or intent.reset_dialog):
+                try:
+                    await spotify.pause_if_playing()
+                except (RuntimeError, OSError, ValueError) as exc:
+                    log.warning("Пауза Spotify по стоп-слову: %s", exc)
             if intent.reset_dialog:
                 self.svc.dialog.reset(self.device_id)
             await self._speak_sentences(ref, request_id, seq, _aiter([intent.text] if intent.text else []),
                                         intent.directives, listen_on_question=False)
             return
         music_cmd = intents.match_music(text)
-        if music_cmd and music_cmd[0] in ("like", "dislike") and self.device_id not in self.svc.music.sessions:
+        if (spotify is None and music_cmd and music_cmd[0] in ("like", "dislike")
+                and self.device_id not in self.svc.music.sessions):
             music_cmd = None  # «мне нравится» без играющей музыки — обычный разговор
-        if music_cmd is not None:
+        if music_cmd is not None and (spotify is None or music_cmd[0] in ("pause", "resume", "next", "prev")):
             speech, directives = await self._music_command(request_id, *music_cmd)
             await self._speak_sentences(ref, request_id, seq, _aiter([speech] if speech else []), directives,
                                         listen_on_question=False)
             return
 
+        if spotify is not None and (not music_cmd or music_cmd[0] == "search"):
+            if label := await spotify.fast_music(text):
+                self.svc.dialog.remember_played(self.device_id, text, label)
+                self.svc.followups.pop(self.device_id, None)
+                await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, "", speech=""))
+                return
+
         cfg = self.cfg.agent
-        with agent.begin_turn() if cfg.enabled else nullcontext() as turn:
+        music_tools = spotify is not None and (cfg.enabled or music_cmd is not None
+                                              or agent.MUSIC_COMMAND.match(text) is not None)
+        with agent.begin_turn() if cfg.enabled or music_tools else nullcontext() as turn:
             stream = None
             if turn is not None:
-                execute = partial(agent.execute, cfg=cfg, device=self.cfg.device)
-                stream = self.svc.dialog.stream_tools(self.device_id, text, agent.available_tools(cfg), execute,
-                                                      extra_system=agent.WORLD, max_rounds=cfg.max_rounds)
+                tools = agent.available_tools(cfg) if cfg.enabled else []
+                execute = partial(agent.execute, cfg=cfg, device=self.cfg.device,
+                                  spotify=spotify if music_tools else None)
+                system = agent.WORLD if cfg.enabled else ""
+                played = None
+                if music_tools:
+                    tools += agent.SPOTIFY_TOOLS
+                    system += "\n" + agent.SPOTIFY_WORLD + "\n" + spotify.system_context()
+                    played = lambda: turn.played
+                stream = self.svc.dialog.stream_tools(self.device_id, text, tools, execute, extra_system=system,
+                                                      max_rounds=cfg.max_rounds, played=played)
             marked_sentences: list[str] = []
             sentences = _strip_marks(self._llm_sentences(text, stream), marked_sentences)
             await self._speak_sentences(ref, request_id, seq, sentences, turn.directives if turn else [],
                                         listen_on_question=self.cfg.llm.listen_after_question,
                                         marked_sentences=marked_sentences, agent_turn=turn)
-            if turn is not None and turn.silent:
+            if turn is not None and (turn.silent or turn.played):
                 self.svc.followups.pop(self.device_id, None)
 
     async def _llm_sentences(self, text: str, stream: AsyncIterator[str] | None = None) -> AsyncIterator[str]:

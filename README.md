@@ -86,6 +86,7 @@ powershell -ExecutionPolicy Bypass -File tools\tts_bench\setup.ps1 -Model f5
   (перечитывается на лету, перезапуск не нужен);
 - `[tts]` — движок (`f5` / `edge` / `openai`) и адрес сервиса F5;
 - `[music]` — включение Яндекс Музыки (токен получается через `tools/music_login.py`);
+- `[spotify]` — опциональное управление Spotify Connect;
 - `[device]` — заглушки для ответов активации.
 
 По умолчанию колонка продолжает слушать, если её ответ заканчивается «?». При `listen_mode = "mark"` в `[llm]`
@@ -141,6 +142,29 @@ powershell -ExecutionPolicy Bypass -File tools\tts_bench\setup.ps1 -Model f5
 4. В `config.toml` поставь `engine = "f5"`.
 
 `tools/tts_bench/` — сравнение моделей озвучки (F5-TTS / XTTS / Chatterbox) по скорости и качеству.
+
+## Spotify Connect
+
+Для управления воспроизведением нужен Spotify Premium и клиент Spotify Connect на компьютере
+с сервером. По умолчанию используется Яндекс Музыка. Для Spotify задайте `[spotify] enabled = true`.
+Укажите `device`, если имя клиента в Spotify Connect отличается от имени компьютера. При необходимости
+задайте `start_cmd` и `restart_cmd` списками аргументов. `button_toggle` включает паузу и продолжение
+воспроизведения по кнопке колонки.
+
+1. Создайте приложение Web API в [Spotify Developer Dashboard](https://developer.spotify.com/dashboard).
+   Добавьте redirect URI `http://127.0.0.1:8888/callback`.
+2. Задайте `client_id` и `client_secret` в `config.toml` или через `SPOTIFY_CLIENT_ID` и
+   `SPOTIFY_CLIENT_SECRET`. Выполните `python -m tools.spotify_auth url` из корня проекта
+   и откройте выведенную ссылку.
+3. Разрешите доступ и скопируйте адрес перенаправления из строки браузера. На loopback-адресе
+   скрипт не поднимает сервер, поэтому браузер может показать ошибку соединения. Выполните
+   `python -m tools.spotify_auth code` и вставьте адрес или код в запрос терминала.
+   Для другого redirect URI передайте одинаковый `--redirect` обеим командам.
+
+Токены сохраняются в `tokens_file` относительно `server.data_dir` и обновляются сервером автоматически.
+Точные запросы на воспроизведение могут выполняться без LLM. Для остальных музыкальных запросов
+используется LLM с поддержкой инструментов. Чтобы включить инструменты агента и для обычных запросов,
+задайте `[agent] enabled = true`.
 
 ## Структура
 

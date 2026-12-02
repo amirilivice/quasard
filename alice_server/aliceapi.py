@@ -100,6 +100,12 @@ def client_to_json(m: dict) -> dict | None:
         }
         if kind == "TextInput" and event.get("Type") in (None, "text_input"):
             payload["request"]["event"]["type"] = "text_input"
+        # Для обработки физической кнопки достаточно трёх полей EventSource.
+        if source := body.get("EventSource"):
+            payload["event_source"] = {"source": source.get("Source"), "event": source.get("Event"),
+                                       "source_name": source.get("SourceName")}
+        if event.get("PayloadRaw"):
+            payload["request"]["event"]["payload_raw"] = event["PayloadRaw"]
     return {"event": {"header": {"namespace": ns, "name": name, **header}, "payload": payload}}
 
 

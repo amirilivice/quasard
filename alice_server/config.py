@@ -116,6 +116,18 @@ class MusicCfg:
 
 
 @dataclass
+class SpotifyCfg:
+    enabled: bool = False
+    client_id: str = field(default="", repr=False)
+    client_secret: str = field(default="", repr=False)
+    tokens_file: str = "spotify.json"
+    device: str = ""
+    start_cmd: list[str] = field(default_factory=list)
+    restart_cmd: list[str] = field(default_factory=list)
+    button_toggle: bool = True
+
+
+@dataclass
 class DeviceCfg:
     """Что отвечаем станции в ответах quasar/oauth, если нет захваченных из HAR данных."""
     name: str = "Яндекс Станция"
@@ -136,6 +148,11 @@ class Config:
     music: MusicCfg = field(default_factory=MusicCfg)
     device: DeviceCfg = field(default_factory=DeviceCfg)
     agent: AgentCfg = field(default_factory=AgentCfg)
+    spotify: SpotifyCfg = field(default_factory=SpotifyCfg)
+
+    @property
+    def spotify_tokens_path(self) -> Path:
+        return self.data_path / self.spotify.tokens_file
 
     @property
     def data_path(self) -> Path:
@@ -177,4 +194,8 @@ def load_config(path: str | os.PathLike | None = None) -> Config:
             env = os.environ.get(f"ALICE_{section.name.upper()}_{f_.name.upper()}")
             if env is not None:
                 setattr(obj, f_.name, _coerce(env, f_.type))
+    for key in ("client_id", "client_secret"):
+        value = os.environ.get(f"SPOTIFY_{key.upper()}")
+        if value is not None:
+            setattr(cfg.spotify, key, value)
     return cfg

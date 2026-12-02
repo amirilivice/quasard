@@ -57,6 +57,18 @@ searxng_url = ""     # например, http://127.0.0.1:8888; пусто — �
 weather = true       # погода дома по координатам и часовому поясу из [device]
 read_page = true     # чтение публичных веб-страниц
 
+[spotify]
+enabled = false
+client_id = ""      # или SPOTIFY_CLIENT_ID
+client_secret = ""  # или SPOTIFY_CLIENT_SECRET
+tokens_file = "spotify.json"  # относительный путь от server.data_dir
+device = ""  # имя устройства в Spotify Connect, пусто — имя компьютера
+start_cmd = []
+restart_cmd = []
+# start_cmd = ["systemctl", "--user", "-M", "<user>@", "start", "<unit>"]
+# restart_cmd = ["systemctl", "--user", "-M", "<user>@", "restart", "<unit>"]
+button_toggle = true
+
 [tts]
 engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai
 f5_url = "http://127.0.0.1:8777/v1"

@@ -232,6 +232,7 @@ class Dialog:
     async def stream_tools(
         self, key: str, text: str, tools: list[dict], execute: Callable[[str, dict], Awaitable[str]],
         extra_system: str = "", max_rounds: int = 5,
+        played: Callable[[], str | None] | None = None,
     ) -> AsyncIterator[str]:
         """Выполняет вызовы инструментов до лимита и отдаёт фразы финального ответа."""
         messages = self._messages(key, text)
@@ -261,6 +262,9 @@ class Dialog:
                 log.info("Раунд %d. Инструмент: %s", round_no, name)
                 if name in allowed and isinstance(args, dict):
                     result = await execute(name, args)
+                    if played is not None and (label := played()):
+                        self.remember_played(key, text, label)
+                        return
                 else:
                     result = "неизвестный инструмент или неверные аргументы"
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
@@ -280,6 +284,9 @@ class Dialog:
                 full.append(sentence)
                 yield sentence
         self._remember(key, text, " ".join(full))
+
+    def remember_played(self, key: str, text: str, label: str) -> None:
+        self._remember(key, text, f"(включено: {label})")
 
     async def stream(self, key: str, text: str) -> AsyncIterator[str]:
         """Отдаёт фразы ответа по мере генерации (уже очищенные для озвучки)."""
