@@ -84,7 +84,8 @@ powershell -ExecutionPolicy Bypass -File tools\tts_bench\setup.ps1 -Model f5
 - `[asr]` — модель GigaAM, устройство, параметры VAD;
 - `[llm]` — `base_url`, `api_key`, модель, температура; системный промпт — в файле `system_prompt.txt`
   (перечитывается на лету, перезапуск не нужен);
-- `[tts]` — движок (`f5` / `edge` / `openai`) и адрес сервиса F5;
+- `[tts]` — движок (`f5` / `edge` / `openai` / `piper`) и адрес сервиса F5;
+  для локального Piper установи `piper-tts` и укажи в `voice` путь к `.onnx` с файлом `.onnx.json` рядом;
 - `[music]` — включение Яндекс Музыки (токен получается через `tools/music_login.py`);
 - `[device]` — заглушки для ответов активации.
 

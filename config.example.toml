@@ -41,10 +41,14 @@ extra_body = { reasoning_effort = "none" }  # без «размышлений» 
 # system_prompt = "..."
 
 [tts]
-engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai
+engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai | piper
 f5_url = "http://127.0.0.1:8777/v1"
 f5_voice_id = "ref_voice_1"   # метка эталона для кэша; сменил голос — смени метку
 # edge: voice = "ru-RU-SvetlanaNeural", rate = "+0%"
+# piper: voice = "voices/ru_RU-irina-medium.onnx"  # путь от корня проекта или абсолютный
+# pitch = 1.0         # множитель высоты голоса и темпа
+# length_scale = 1.0  # множитель длительности при синтезе
+# warmth = 0.0        # доля добавляемых низких частот
 
 [device]
 # Используются, если нет данных, импортированных из HAR (tools/import_har.py)
