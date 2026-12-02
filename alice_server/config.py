@@ -49,7 +49,7 @@ class AsrCfg:
 
 @dataclass
 class LlmCfg:
-    # Любой OpenAI-совместимый API со стримингом. По умолчанию — бесплатный тариф Groq
+    # Любой OpenAI-совместимый API. По умолчанию — бесплатный тариф Groq
     # (ключ: https://console.groq.com/keys). "echo" — отладка без LLM.
     base_url: str = "https://api.groq.com/openai/v1"
     api_key: str = ""
@@ -61,8 +61,17 @@ class LlmCfg:
     history_ttl_s: int = 300
     # Доп. поля запроса (например, выключить «размышления» Qwen). Если сервер их не примет — уберутся сами.
     extra_body: dict = field(default_factory=lambda: {"reasoning_effort": "none"})
-    # Продолжать слушать после ответа, если ответ заканчивается вопросом
+    stream: bool = True
+    hedge_after_s: float = 0.0
+    filler_after_ms: int = 0
+    filler_every_ms: int = 7000
+    fillers: list[str] = field(default_factory=lambda: ["Секунду.", "Сейчас посмотрю.", "Ещё ищу.", "Почти готово."])
+    filler_max: int = 3
+    # Продолжать слушать после ответа модели по правилу listen_mode
     listen_after_question: bool = True
+    listen_mode: str = "question"  # question | mark
+    followup_max: int = 3
+    followup_grace_s: float = 10.0
     # Сколько ждать окончания ответа LLM после готовности первой озвученной фразы (для полного текста карточки)
     hold_response_ms: int = 400
     # Файл с системным промптом (относительно корня проекта). Если есть — перекрывает system_prompt
@@ -73,6 +82,15 @@ class LlmCfg:
         "(1–3 предложения), разговорным языком. Никакой разметки, списков, эмодзи и ссылок — "
         "текст будет озвучен синтезатором речи. Числа и единицы пиши так, как их произносят."
     )
+
+
+@dataclass
+class AgentCfg:
+    enabled: bool = False
+    max_rounds: int = 5
+    searxng_url: str = ""
+    weather: bool = True
+    read_page: bool = True
 
 
 @dataclass
@@ -117,6 +135,7 @@ class Config:
     tts: TtsCfg = field(default_factory=TtsCfg)
     music: MusicCfg = field(default_factory=MusicCfg)
     device: DeviceCfg = field(default_factory=DeviceCfg)
+    agent: AgentCfg = field(default_factory=AgentCfg)
 
     @property
     def data_path(self) -> Path:
@@ -135,7 +154,7 @@ def _coerce(value: str, typ):
         return int(value)
     if typ is float or typ == "float":
         return float(value)
-    if typ is dict or typ == "dict":
+    if typ is dict or typ in ("dict", "list[str]"):
         import json
 
         return json.loads(value)
