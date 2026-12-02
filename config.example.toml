@@ -50,6 +50,13 @@ extra_body = { reasoning_effort = "none" }  # без «размышлений» 
 # filler_max = 3            # максимум подводок на запрос
 # system_prompt = "..."
 
+[agent]
+enabled = false      # нужен LLM с поддержкой OpenAI-совместимых tools
+max_rounds = 5       # после этого модель отвечает без новых вызовов
+searxng_url = ""     # например, http://127.0.0.1:8888; пусто — без веб-поиска
+weather = true       # погода дома по координатам и часовому поясу из [device]
+read_page = true     # чтение публичных веб-страниц
+
 [tts]
 engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai
 f5_url = "http://127.0.0.1:8777/v1"

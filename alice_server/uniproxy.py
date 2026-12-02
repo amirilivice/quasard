@@ -20,12 +20,13 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import aclosing
+from contextlib import aclosing, nullcontext
 from dataclasses import dataclass, field
+from functools import partial
 
 from fastapi import WebSocket, WebSocketDisconnect
 
-from . import aliceapi, intents, music, protocol as P
+from . import agent, aliceapi, intents, music, protocol as P
 from .asr import EndpointDetector, Recognizer
 from .audio import OggOpusStreamEncoder, OpusStreamDecoder, frame_stream, parse_stream_frame, split_ogg_pages
 from .config import Config
@@ -480,16 +481,28 @@ class UniproxySession:
                                         listen_on_question=False)
             return
 
-        marked_sentences: list[str] = []
-        await self._speak_sentences(ref, request_id, seq, _strip_marks(self._llm_sentences(text), marked_sentences), [],
-                                    listen_on_question=self.cfg.llm.listen_after_question,
-                                    marked_sentences=marked_sentences)
+        cfg = self.cfg.agent
+        with agent.begin_turn() if cfg.enabled else nullcontext() as turn:
+            stream = None
+            if turn is not None:
+                execute = partial(agent.execute, cfg=cfg, device=self.cfg.device)
+                stream = self.svc.dialog.stream_tools(self.device_id, text, agent.available_tools(cfg), execute,
+                                                      extra_system=agent.WORLD, max_rounds=cfg.max_rounds)
+            marked_sentences: list[str] = []
+            sentences = _strip_marks(self._llm_sentences(text, stream), marked_sentences)
+            await self._speak_sentences(ref, request_id, seq, sentences, turn.directives if turn else [],
+                                        listen_on_question=self.cfg.llm.listen_after_question,
+                                        marked_sentences=marked_sentences, agent_turn=turn)
+            if turn is not None and turn.silent:
+                self.svc.followups.pop(self.device_id, None)
 
-    async def _llm_sentences(self, text: str) -> AsyncIterator[str]:
+    async def _llm_sentences(self, text: str, stream: AsyncIterator[str] | None = None) -> AsyncIterator[str]:
         cfg = self.cfg.llm
         started = time.monotonic()
         try:
-            async with aclosing(self.svc.dialog.stream(self.device_id, text)) as stream:
+            if stream is None:
+                stream = self.svc.dialog.stream(self.device_id, text)
+            async with aclosing(stream):
                 if cfg.filler_after_ms > 0 and cfg.fillers and cfg.filler_max > 0:
                     first = asyncio.create_task(anext(stream))
                     try:
@@ -513,7 +526,8 @@ class UniproxySession:
             yield "Извините, мой мозг сейчас недоступен."
 
     async def _speak_sentences(self, ref: str, request_id: str, seq: int, sentences, directives: list[dict],
-                               listen_on_question: bool, marked_sentences: list[str] | None = None) -> None:
+                               listen_on_question: bool, marked_sentences: list[str] | None = None,
+                               agent_turn: agent.TurnState | None = None) -> None:
         """Конвейер: фразы (из LLM) -> TTS -> один непрерывный Ogg/Opus поток к станции.
 
         Vins.VinsResponse уходит, когда готов звук первой фразы; если LLM к этому моменту
@@ -539,8 +553,13 @@ class UniproxySession:
         listen = False
         t_audio = 0.0  # начало отправки звука
         audio_sec = 0.0  # длительность фраз и пауз
+        sent = 0
         try:
             while (s := await queue.get()) is not None:
+                if agent_turn is not None and agent_turn.silent:
+                    break
+                if agent_turn is not None and enc is not None:
+                    sent = await self._push_late(directives, sent)
                 try:
                     pcm, rate = await self.svc.tts.synth_pcm(s)
                 except Exception:
@@ -548,6 +567,8 @@ class UniproxySession:
                     continue
                 if not pcm.size:
                     continue
+                if agent_turn is not None and agent_turn.silent:
+                    break
                 if enc is None:
                     filler = isinstance(s, _Filler)
                     if not filler:
@@ -559,8 +580,10 @@ class UniproxySession:
                     _, mark = split_mark(" ".join(marked_sentences or []))
                     listen = (not filler and listen_on_question and llm_done.is_set()
                               and self._may_follow_up(text, mark))
-                    await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, text, speech=text,
-                                                         directives=directives, should_listen=listen))
+                    response = P.vins_response(ref, request_id, self.session_id, seq, text, speech=text,
+                                               directives=directives, should_listen=listen)
+                    sent = len(directives)
+                    await self.send_json(response)
                     sid = self._next_out_stream
                     self._next_out_stream += 2
                     await self.send_json(P.tts_speak(ref, sid))
@@ -575,13 +598,22 @@ class UniproxySession:
             prod.cancel()
             await asyncio.gather(prod, return_exceptions=True)
         if enc is None:  # нечего озвучивать (например, команда громкости)
-            await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, " ".join(collected),
+            text = "" if agent_turn is not None and agent_turn.silent else " ".join(collected)
+            await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, text,
                                                  speech="", directives=directives))
             return
+        if agent_turn is not None:
+            await self._push_late(directives, sent)
         await self._send_audio(sid, enc.close())
         await self.send_json(P.stream_control(sid))
         if listen:
             self._note_follow_up(max(t_audio + audio_sec, time.monotonic()))
+
+    async def _push_late(self, directives: list[dict], sent: int) -> int:
+        pending = directives[sent:]
+        if pending:
+            await self.send_json(P.push_directives(pending))
+        return sent + len(pending)
 
     async def _send_audio(self, sid: int, data: bytes) -> None:
         for chunk in split_ogg_pages(data):

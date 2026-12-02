@@ -85,6 +85,15 @@ class LlmCfg:
 
 
 @dataclass
+class AgentCfg:
+    enabled: bool = False
+    max_rounds: int = 5
+    searxng_url: str = ""
+    weather: bool = True
+    read_page: bool = True
+
+
+@dataclass
 class TtsCfg:
     engine: str = "f5"  # f5 | edge | openai
     voice: str = "ru-RU-SvetlanaNeural"  # edge: ru-RU-SvetlanaNeural / ru-RU-DariyaNeural / ru-RU-DmitryNeural
@@ -126,6 +135,7 @@ class Config:
     tts: TtsCfg = field(default_factory=TtsCfg)
     music: MusicCfg = field(default_factory=MusicCfg)
     device: DeviceCfg = field(default_factory=DeviceCfg)
+    agent: AgentCfg = field(default_factory=AgentCfg)
 
     @property
     def data_path(self) -> Path:

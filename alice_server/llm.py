@@ -11,15 +11,20 @@ import logging
 import os
 import re
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import httpx
 
+from .agent import STAY_SILENT
 from .config import ROOT, LlmCfg
 from .reply_marks import in_open_mark, split_mark
+
+_TOOL_MARKUP_RE = re.compile(r"｜DSML｜|<tool_call|<\|tool", re.I)
+_THINK_RE = re.compile(r"^\s*<think>.*?(?:</think>|\Z)", re.S)
+TOOL_MARKUP_REPLY = "Не получилось, повтори, пожалуйста."
 
 log = logging.getLogger("llm")
 
@@ -199,6 +204,82 @@ class Dialog:
     def _disable_extra(self, error: str) -> None:
         log.warning("Сервер не принял extra_body (%s), повторяю без него: %.200s", list(self.cfg.extra_body), error)
         self._extra_ok = False
+
+    async def _complete(self, messages: list[dict], tools: list[dict], tool_choice: str = "auto") -> dict:
+        body = {
+            "model": self.cfg.model, "messages": messages, "temperature": self.cfg.temperature,
+            "max_tokens": self.cfg.max_tokens, "stream": False, "tools": tools, "tool_choice": tool_choice,
+        }
+        url = self.cfg.base_url.rstrip("/") + "/chat/completions"
+        headers = {"Authorization": f"Bearer {self.cfg.api_key or os.environ.get('GROQ_API_KEY', 'none')}"}
+        for attempt in (1, 2):
+            using_extra = self._extra_ok and bool(self.cfg.extra_body)
+            try:
+                payload = {**self.cfg.extra_body, **body} if using_extra else body
+                response = await self._client.post(url, json=payload, headers=headers)
+                if response.status_code == 400 and using_extra:
+                    self._disable_extra(response.text)
+                    response = await self._client.post(url, json=body, headers=headers)
+                if response.status_code >= 400:
+                    raise RuntimeError(f"LLM HTTP {response.status_code}: {response.text[:300]}")
+                return (response.json().get("choices") or [{}])[0].get("message") or {}
+            except (httpx.TimeoutException, httpx.ReadError) as exc:
+                if attempt == 2:
+                    raise
+                log.warning("Шлюз LLM не ответил, повторяю запрос: %r", exc)
+                await asyncio.sleep(0.5)
+
+    async def stream_tools(
+        self, key: str, text: str, tools: list[dict], execute: Callable[[str, dict], Awaitable[str]],
+        extra_system: str = "", max_rounds: int = 5,
+    ) -> AsyncIterator[str]:
+        """Выполняет вызовы инструментов до лимита и отдаёт фразы финального ответа."""
+        messages = self._messages(key, text)
+        if extra_system:
+            messages[0]["content"] += "\n" + extra_system
+        allowed = {tool["function"]["name"] for tool in tools}
+
+        for round_no in range(1, max_rounds + 1):
+            reply = await self._complete(messages, tools)
+            calls = reply.get("tool_calls") or []
+            if not calls:
+                break
+            if STAY_SILENT in allowed and any(
+                (call.get("function") or {}).get("name") == STAY_SILENT for call in calls
+            ):
+                await execute(STAY_SILENT, {})
+                return
+            messages.append({"role": "assistant", "content": reply.get("content") or "", "tool_calls": calls})
+            for call in calls:
+                function = call.get("function") or {}
+                name = function.get("name")
+                raw = function.get("arguments") or "{}"
+                try:
+                    args = json.loads(raw) if isinstance(raw, str) else raw
+                except ValueError:
+                    args = None
+                log.info("Раунд %d. Инструмент: %s", round_no, name)
+                if name in allowed and isinstance(args, dict):
+                    result = await execute(name, args)
+                else:
+                    result = "неизвестный инструмент или неверные аргументы"
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": result})
+        else:
+            reply = await self._complete(messages, tools, tool_choice="none")
+
+        content = reply.get("content") or ""
+        if _TOOL_MARKUP_RE.search(content) or reply.get("tool_calls"):
+            log.warning("Модель вернула вызов инструмента вместо финального ответа")
+            yield TOOL_MARKUP_REPLY
+            return
+
+        splitter = SentenceSplitter()
+        full = []
+        for phrase in (*splitter.feed(_THINK_RE.sub("", content)), *splitter.flush()):
+            if sentence := clean_for_speech(phrase):
+                full.append(sentence)
+                yield sentence
+        self._remember(key, text, " ".join(full))
 
     async def stream(self, key: str, text: str) -> AsyncIterator[str]:
         """Отдаёт фразы ответа по мере генерации (уже очищенные для озвучки)."""
