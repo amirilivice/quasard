@@ -33,6 +33,16 @@ def create_app(cfg: Config) -> HostPrefixMiddleware:
             fut.add_done_callback(lambda f, n=name: f.exception() and log.error(
                 "Не удалось загрузить %s: %r", n, f.exception(), exc_info=f.exception()))
 
+        async def _tts_warm() -> None:
+            # Первый запрос к сетевому TTS может занять больше времени из-за установки соединения.
+            try:
+                await svc.tts.synth_pcm("Прогрев синтезатора речи.", use_cache=False)
+            except Exception as exc:
+                log.warning("Прогрев TTS не удался: %r", exc)
+
+        if cfg.tts.engine in ("f5", "edge", "openai"):
+            app.state.tts_warm_task = asyncio.create_task(_tts_warm())
+
     @app.websocket("/uni.ws")
     async def uni_ws(ws: WebSocket) -> None:
         await ws.accept()

@@ -10,6 +10,7 @@ gigaam @ git+https://github.com/salute-developers/GigaAM   # ASR
 onnxruntime       # Silero VAD (alice_server/assets/silero_vad.onnx)
 omegaconf
 edge-tts          # запасной TTS (онлайн, без ключа)
+# piper-tts       # локальный TTS (engine = "piper")
 yandex-music      # музыка: поиск, «Моя волна», прямые ссылки (alice_server/music.py)
 protobuf          # protobuf-протокол uniproxy прошивок 3.x (alice_server/aliceapi.py)
 cryptography      # glagol-сертификаты, tools/gen_certs.py

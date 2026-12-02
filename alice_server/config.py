@@ -77,7 +77,7 @@ class LlmCfg:
 
 @dataclass
 class TtsCfg:
-    engine: str = "f5"  # f5 | edge | openai
+    engine: str = "f5"  # f5 | edge | openai | piper
     voice: str = "ru-RU-SvetlanaNeural"  # edge: ru-RU-SvetlanaNeural / ru-RU-DariyaNeural / ru-RU-DmitryNeural
     rate: str = "+0%"  # edge
     # engine=f5: адрес сервиса tools/f5_server.py; voice_id — метка эталона для кэша (сменил эталон — смени метку)
@@ -88,6 +88,10 @@ class TtsCfg:
     api_key: str = "none"
     openai_model: str = "tts-1"
     cache: bool = True
+    # engine=piper: коррекция высоты, темпа и доли низких частот
+    pitch: float = 1.0
+    length_scale: float = 1.0
+    warmth: float = 0.0
 
 
 @dataclass
