@@ -7,6 +7,7 @@ tts_bench/
 config.toml
 groq_key.txt
 system_prompt.txt
+system_prompt_live.txt
 data/
 voice/
 certs/

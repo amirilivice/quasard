@@ -24,7 +24,7 @@ max_utterance_ms = 10000
 no_speech_timeout_ms = 5000
 
 [llm]
-# Любой OpenAI-совместимый API со стримингом. Groq (бесплатно): ключ на https://console.groq.com/keys
+# Любой OpenAI-совместимый API. Groq (бесплатно): ключ на https://console.groq.com/keys
 base_url = "https://api.groq.com/openai/v1"
 api_key = ""              # или переменная окружения GROQ_API_KEY
 model = "qwen/qwen3.8-27b"
@@ -36,9 +36,67 @@ max_tokens = 400
 history_turns = 8
 history_ttl_s = 300        # через 5 минут тишины диалог начинается заново
 listen_after_question = true
+# listen_mode = "mark"      # question: по «?» в конце ответа; mark: по метке [ждать]
+# followup_max = 3         # максимум дослушиваний подряд
+# followup_grace_s = 10.0   # пауза после конца озвучки, после которой начинается новая цепочка
+# Строка для системного промпта: «Если ждёшь ответа пользователя, поставь [ждать] в самом конце ответа».
 hold_response_ms = 400     # сколько ждать конца ответа LLM после готовности первой фразы
 extra_body = { reasoning_effort = "none" }  # без «размышлений» Qwen; сервер не принял — поле уберётся само
+# stream = false            # запросить ответ целиком, озвучка по-прежнему по фразам
+# hedge_after_s = 1.0       # только при stream = false: через сколько секунд отправить дубль (0 — выключено)
+# filler_after_ms = 3500    # срок первой подводки (0 — выключено); если она ушла первой, дослушивания нет
+# filler_every_ms = 7000    # интервал между подводками до первой фразы модели
+# fillers = ["Секунду.", "Сейчас посмотрю.", "Ещё ищу.", "Почти готово."]
+# filler_max = 3            # максимум подводок на запрос
 # system_prompt = "..."
+
+[agent]
+enabled = false      # нужен LLM с поддержкой OpenAI-совместимых tools
+max_rounds = 5       # после этого модель отвечает без новых вызовов
+searxng_url = ""     # например, http://127.0.0.1:8888; пусто — без веб-поиска
+weather = true       # погода дома по координатам и часовому поясу из [device]
+read_page = true     # чтение публичных веб-страниц
+
+[spotify]
+enabled = false
+client_id = ""      # или SPOTIFY_CLIENT_ID
+client_secret = ""  # или SPOTIFY_CLIENT_SECRET
+tokens_file = "spotify.json"  # относительный путь от server.data_dir
+device = ""  # имя устройства в Spotify Connect, пусто — имя компьютера
+start_cmd = []
+restart_cmd = []
+# start_cmd = ["systemctl", "--user", "-M", "<user>@", "start", "<unit>"]
+# restart_cmd = ["systemctl", "--user", "-M", "<user>@", "restart", "<unit>"]
+button_toggle = true
+
+[live]
+enabled = false
+model = "gpt-live-1.1"
+voice_id = ""             # voice_... для своего голоса, иначе используется voice_name
+voice_name = "marin"
+api_key = ""            # либо переменная OPENAI_API_KEY
+key_file = ""           # необязательный файл с ключом
+prompt_file = "system_prompt_live.txt"
+speech_dbfs = -50.0
+tail_ms = 1500
+first_audio_timeout_s = 8.0
+idle_close_s = 6.0
+max_session_s = 150
+daily_limit_s = 1800    # суммарная длительность сессий за сутки
+history_turns = 6
+prebuffer_ms = 400
+prebuffer_music_ms = 1200
+fx = true
+fx_hp_hz = 80
+fx_shelf_hz = 3000
+fx_shelf_db = 6.0
+fx_presence_hz = 5000
+fx_presence_db = 3.0
+fx_gain_db = 6.0
+fx_limit_db = -1.5
+tools = true
+ack_delay_ms = 300       # 0–800 мс до автоматической подводки GPT-Live
+delegation_timeout_s = 25
 
 [tts]
 engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai

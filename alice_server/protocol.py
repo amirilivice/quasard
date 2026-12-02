@@ -53,6 +53,15 @@ def push_notify(ref: str) -> dict:
     )
 
 
+def push_directives(directives: list[dict]) -> dict:
+    """Доставляет директивы, появившиеся после отправки VinsResponse."""
+    ack = int(time.time() * 1000)
+    return directive("System", "Push", {
+        "analytics_meta_info": {"request_id": f"{ack * 1000}${mid()}"},
+        "directives": list(directives),
+    }, ack=ack)
+
+
 def input_start_ack(ref: str) -> dict:
     return directive("System", "InputStartAck",
                      {"input_start_ack": {"request_start_time": int(time.time() * 1_000_000)}}, ref=ref)
