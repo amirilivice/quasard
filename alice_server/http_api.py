@@ -74,7 +74,7 @@ def build_router(cfg: Config, store: Store) -> APIRouter:
         return {k: v[0] for k, v in parse_qs(body).items()}
 
     # ------------------------------------------------------------ проверка интернета (scbh.yandex.net и др.)
-    @r.get("/generate_204")
+    @r.api_route("/generate_204", methods=["GET", "HEAD"])
     async def generate_204():
         return Response(status_code=204)
 
