@@ -58,5 +58,5 @@ def create_app(cfg: Config) -> HostPrefixMiddleware:
         return {"status": "ok"}
 
     app.include_router(build_router(cfg, store))
-    app.add_api_route("/{path:path}", fallback, methods=["GET", "POST", "PUT", "DELETE", "PATCH"])
+    app.add_api_route("/{path:path}", fallback, methods=["GET", "HEAD", "POST", "PUT", "DELETE", "PATCH"])
     return HostPrefixMiddleware(app)

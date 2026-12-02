@@ -143,6 +143,9 @@ async def main() -> None:
                 vr = p.get("voice_response", {})
                 print(f"{dt:6.2f}s <- VinsResponse speech={vr.get('output_speech', {}).get('text')!r} "
                       f"directives={[x['name'] for x in p['response']['directives']]} listen={vr.get('should_listen')}")
+                for directive in p["response"]["directives"]:
+                    payload = json.dumps(directive.get("payload"), ensure_ascii=False)
+                    print(f"         directive {directive.get('name')} payload={payload}")
                 if not vr.get("has_voice_response"):
                     break
             else:
@@ -167,7 +170,8 @@ def proto_to_json(m: dict) -> dict:
             "voice_response": {"has_voice_response": vr.get("HasVoiceResponse", False),
                                "should_listen": vr.get("ShouldListen", False),
                                "output_speech": {"text": vr.get("OutputSpeech", {}).get("Text")}},
-            "response": {"directives": [{"name": d.get("Name")} for d in p.get("Response", {}).get("Directives", [])]}}}}
+            "response": {"directives": [{"name": d.get("Name"), "payload": d.get("Payload")}
+                                        for d in p.get("Response", {}).get("Directives", [])]}}}}
     return {"directive": {"header": {"namespace": "proto", "name": kind}, "payload": p}}
 
 
