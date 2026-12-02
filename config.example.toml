@@ -69,6 +69,35 @@ restart_cmd = []
 # restart_cmd = ["systemctl", "--user", "-M", "<user>@", "restart", "<unit>"]
 button_toggle = true
 
+[live]
+enabled = false
+model = "gpt-live-1.1"
+voice_id = ""             # voice_... для своего голоса, иначе используется voice_name
+voice_name = "marin"
+api_key = ""            # либо переменная OPENAI_API_KEY
+key_file = ""           # необязательный файл с ключом
+prompt_file = "system_prompt_live.txt"
+speech_dbfs = -50.0
+tail_ms = 1500
+first_audio_timeout_s = 8.0
+idle_close_s = 6.0
+max_session_s = 150
+daily_limit_s = 1800    # суммарная длительность сессий за сутки
+history_turns = 6
+prebuffer_ms = 400
+prebuffer_music_ms = 1200
+fx = true
+fx_hp_hz = 80
+fx_shelf_hz = 3000
+fx_shelf_db = 6.0
+fx_presence_hz = 5000
+fx_presence_db = 3.0
+fx_gain_db = 6.0
+fx_limit_db = -1.5
+tools = true
+ack_delay_ms = 300       # 0–800 мс до автоматической подводки GPT-Live
+delegation_timeout_s = 25
+
 [tts]
 engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai
 f5_url = "http://127.0.0.1:8777/v1"

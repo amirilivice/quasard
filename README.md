@@ -166,6 +166,21 @@ powershell -ExecutionPolicy Bypass -File tools\tts_bench\setup.ps1 -Model f5
 используется LLM с поддержкой инструментов. Чтобы включить инструменты агента и для обычных запросов,
 задайте `[agent] enabled = true`.
 
+## Режим live
+
+Live передаёт звук голосового запроса из колонки в GPT-Live и воспроизводит голос модели.
+Задайте `enabled = true` в секции `[live]` файла `config.toml` и скопируйте `system_prompt_live.example.txt` в
+`system_prompt_live.txt` (имена настроек и файлов см. в `config.example.toml`).
+Укажите ключ OpenAI с доступом к выбранной модели через `OPENAI_API_KEY`, `live.api_key`
+или `live.key_file`. Сессии платные. См. [тарифы OpenAI](https://developers.openai.com/api/docs/pricing).
+Параметр `live.daily_limit_s` задаёт суточный предел по суммарной длительности сессий.
+При исчерпании лимита и при таймауте до начала ответа без делегирования используется обычный конвейер.
+
+    Колонка → PCM → GPT-Live по WebSocket
+    GPT-Live → делегирование → агент/Spotify → результат в GPT-Live
+    GPT-Live → PCM → Ogg/Opus → колонка
+    Стоп, громкость, пауза и прямое включение Spotify → обычный обработчик
+
 ## Структура
 
 ```

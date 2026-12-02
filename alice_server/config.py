@@ -140,6 +140,37 @@ class DeviceCfg:
 
 
 @dataclass
+class LiveCfg:
+    enabled: bool = False
+    model: str = "gpt-live-1.1"
+    voice_id: str = ""
+    voice_name: str = "marin"
+    api_key: str = field(default="", repr=False)
+    key_file: str = ""
+    prompt_file: str = "system_prompt_live.txt"
+    speech_dbfs: float = -50.0
+    tail_ms: int = 1500
+    first_audio_timeout_s: float = 8.0
+    idle_close_s: float = 6.0
+    max_session_s: int = 150
+    daily_limit_s: int = 1800
+    history_turns: int = 6
+    prebuffer_ms: int = 400
+    prebuffer_music_ms: int = 1200
+    fx: bool = True
+    fx_hp_hz: int = 80
+    fx_shelf_hz: int = 3000
+    fx_shelf_db: float = 6.0
+    fx_presence_hz: int = 5000
+    fx_presence_db: float = 3.0
+    fx_gain_db: float = 6.0
+    fx_limit_db: float = -1.5
+    tools: bool = True
+    ack_delay_ms: int = 300
+    delegation_timeout_s: int = 25
+
+
+@dataclass
 class Config:
     server: ServerCfg = field(default_factory=ServerCfg)
     asr: AsrCfg = field(default_factory=AsrCfg)
@@ -149,6 +180,7 @@ class Config:
     device: DeviceCfg = field(default_factory=DeviceCfg)
     agent: AgentCfg = field(default_factory=AgentCfg)
     spotify: SpotifyCfg = field(default_factory=SpotifyCfg)
+    live: LiveCfg = field(default_factory=LiveCfg)
 
     @property
     def spotify_tokens_path(self) -> Path:
