@@ -107,6 +107,7 @@ class DeviceCfg:
     longitude: float = 37.6173
     timezone: str = "Europe/Moscow"
     timezone_offset_sec: int = 10800
+    spotter: str = "alisa"
 
 
 @dataclass
