@@ -306,7 +306,7 @@ class UniproxySession:
                     req.finalized = True
                     log.info("Запрос отменён станцией")
                 elif reason == REASON_NO_SPEECH:
-                    req.detector.speech_started = False
+                    # Наличие речи определяет серверный VAD.
                     await self._finalize_voice(req, reason="client_no_speech")
                 else:
                     # станция сама закончила запись (STOP_RECORDING и т.п.) — распознаём то, что есть

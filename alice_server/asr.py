@@ -90,6 +90,20 @@ class EndpointDetector:
         self._done = 0  # сколько сэмплов уже размечено
         self._vad_state = self._silero.new_state() if self._silero else None
         self.speech_started = False
+        self._agc_env = 0.0
+
+    # Поднимаем уровень тихого сигнала перед Silero, сохраняя огибающую между блоками.
+    AGC_TARGET_RMS = 0.05
+    AGC_FLOOR_RMS = 0.001  # ниже — не усиливаем сильнее, иначе шум станет речью
+    AGC_MAX_GAIN = 300.0
+    AGC_DECAY_PER_100MS = 0.95  # огибающая спадает за ~2 с тишины до ~0.36 от пика
+
+    def _agc(self, chunk: np.ndarray) -> np.ndarray:
+        rms = float(np.sqrt(np.mean(chunk * chunk)))
+        decay = self.AGC_DECAY_PER_100MS ** (chunk.size / (ASR_RATE / 10))  # спадание не зависит от размера куска
+        self._agc_env = max(rms, self._agc_env * decay)
+        gain = min(self.AGC_MAX_GAIN, max(1.0, self.AGC_TARGET_RMS / max(self._agc_env, self.AGC_FLOOR_RMS)))
+        return (chunk * gain).astype(np.float32, copy=False)
 
     def feed(self, chunk: np.ndarray) -> None:
         if chunk.size == 0:
@@ -100,7 +114,7 @@ class EndpointDetector:
             return
         block = self._audio[self._done: self._done + n * self._win]
         if self._silero is not None:
-            flags = (self._silero.probs(block, self._vad_state) >= self.cfg.vad_threshold).tolist()
+            flags = (self._silero.probs(self._agc(block), self._vad_state) >= self.cfg.vad_threshold).tolist()
         else:
             w = block.reshape(n, self._win)
             rms = np.sqrt(np.mean(w * w, axis=1) + 1e-12)
@@ -169,19 +183,23 @@ class Recognizer:
         self.cfg = cfg
         self._model = None
         self._lock = threading.Lock()
+        self._load_lock = threading.Lock()
 
     def load(self) -> None:
         _get_silero()
-        if self._model is not None or self.cfg.engine == "openai":
+        if self.cfg.engine == "openai":
             return
-        import gigaam  # type: ignore
-        import torch
+        with self._load_lock:
+            if self._model is not None:
+                return
+            import gigaam  # type: ignore
+            import torch
 
-        device = self.cfg.device if self.cfg.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
-        log.info("Загрузка GigaAM '%s' (device=%s)...", self.cfg.model, device)
-        self._model = gigaam.load_model(self.cfg.model, device=device)
-        self._transcribe_gigaam(np.zeros(ASR_RATE, dtype=np.float32))  # прогрев CUDA
-        log.info("GigaAM загружен")
+            device = self.cfg.device if self.cfg.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
+            log.info("Загрузка GigaAM '%s' (device=%s)...", self.cfg.model, device)
+            self._model = gigaam.load_model(self.cfg.model, device=device)
+            self._transcribe_gigaam(np.zeros(ASR_RATE, dtype=np.float32))  # прогрев CUDA
+            log.info("GigaAM загружен")
 
     def _transcribe_gigaam(self, pcm: np.ndarray) -> str:
         import torch
