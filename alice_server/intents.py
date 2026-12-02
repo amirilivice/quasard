@@ -9,6 +9,12 @@ from .protocol import client_action
 _NUMS = {
     "ноль": 0, "один": 1, "одна": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5,
     "шесть": 6, "семь": 7, "восемь": 8, "девять": 9, "десять": 10, "максимум": 10, "минимум": 1,
+    "одиннадцать": 11, "двенадцать": 12, "тринадцать": 13, "четырнадцать": 14, "пятнадцать": 15,
+    "шестнадцать": 16, "семнадцать": 17, "восемнадцать": 18, "девятнадцать": 19, "сто": 100,
+}
+_TENS = {
+    "двадцать": 20, "тридцать": 30, "сорок": 40, "пятьдесят": 50,
+    "шестьдесят": 60, "семьдесят": 70, "восемьдесят": 80, "девяносто": 90,
 }
 
 
@@ -24,12 +30,36 @@ def _norm(text: str) -> str:
 
 
 def _level(words: list[str]) -> int | None:
-    for w in words:
-        if w.isdigit():
-            return int(w)
-        if w in _NUMS:
-            return _NUMS[w]
+    for index, word in enumerate(words):
+        if word.isdecimal():
+            return int(word)
+        if word in _NUMS:
+            return _NUMS[word]
+        if word in _TENS:
+            next_word = words[index + 1] if index + 1 < len(words) else ""
+            units = _NUMS.get(next_word, 0)
+            return _TENS[word] + (units if units < 10 else 0)
     return None
+
+
+_OPTIONAL_WORDS = {"алиса", "пожалуйста"}
+_STOP_WORDS = {
+    "стоп", "stop", "хватит", "замолчи", "молчи", "отмена", "тихо", "помолчи", "отстань", "отбой", "выключись",
+}
+_STOP_EXTRA = _OPTIONAL_WORDS | {"уже", "все"}
+_MUSIC_STOP = re.compile(
+    r"(?:стоп|выключи|убери|останови|вырубай|выруби) (?:музыку|музыка)|(?:музыку|музыка) стоп"
+)
+
+
+def _is_stop_phrase(words: list[str]) -> bool:
+    """Короткая команда со стоп-словом, допускающая обращение и уточнение."""
+    if len(words) > 4:
+        return False
+    rest = [word for word in words if word not in _OPTIONAL_WORDS]
+    return bool(rest and rest[0] in _STOP_WORDS and all(
+        word in _STOP_WORDS or word in _STOP_EXTRA for word in rest[1:]
+    ))
 
 
 def match(text: str) -> IntentResult | None:
@@ -39,20 +69,39 @@ def match(text: str) -> IntentResult | None:
     if not words:
         return None
 
-    if re.fullmatch(r"(стоп|хватит|замолчи|молчи|отмена|тихо|выключись|помолчи)( пожалуйста)?", t):
+    if _is_stop_phrase(words):
         return IntentResult()
 
-    if re.search(r"\b(громкость|уровень громкости|поставь громкость|сделай громкость)\b", t):
-        lvl = _level(words)
-        if lvl is not None and 0 <= lvl <= 10:
-            return IntentResult(directives=[client_action("sound_set_level",
-                                                          {"new_level": lvl, "new_percent_level": lvl * 10})])
-    _what = r"( музыку| музыка| звук| песню| трек)?"
-    if re.fullmatch(rf"(сделай|сделать|можно)?{_what} ?(погромче|громче|прибавь|увеличь громкость|еще громче)"
-                    rf"{_what}( пожалуйста)?", t):
+    address = r"(?:алиса )?(?:пожалуйста )?"
+    absolute = r"(?:(?:поставь|сделай|установи|выставь|можно) )?(?:уровень )?громкость\b"
+    to_level = r"(?:убавь|прибавь|уменьши|увеличь) (?:громкость|звук) до\b"
+    if re.match(rf"{address}(?:{absolute}|{to_level})", t):
+        level = _level(words)
+        if level is not None and 0 <= level <= 100:
+            percent = level
+            if level <= 10 and "%" not in text and not re.search(r"\bпроцент(?:а|ов)?\b", t):
+                percent = level * 10
+            return IntentResult(directives=[client_action("sound_set_level", {
+                "new_level": round(percent / 10),
+                "new_percent_level": percent,
+            })])
+
+    elif re.search(r"\bгромкость\b", t):
+        # Сохраняем шкалу 0–10 для остальных формулировок громкости.
+        level = _level(words)
+        if level is not None and 0 <= level <= 10:
+            return IntentResult(directives=[client_action("sound_set_level", {
+                "new_level": level,
+                "new_percent_level": level * 10,
+            })])
+
+    target = r"(?:музыку|музыка|звук|песню|трек|громкость)"
+    degree = r"(?:чуть(?: чуть)?|немного)"
+    prefix = rf"{address}(?:(?:сделай|сделать|можно) )?(?:{target} )?(?:{degree} )?"
+    suffix = rf"(?: {degree})?(?: {target})?(?: {degree})?(?: пожалуйста)?"
+    if re.fullmatch(rf"{prefix}(?:погромче|громче|прибавь|увеличь громкость|увеличь звук|еще громче){suffix}", t):
         return IntentResult(directives=[client_action("sound_louder")])
-    if re.fullmatch(rf"(сделай|сделать|можно)?{_what} ?(потише|тише|убавь|уменьши громкость|еще тише)"
-                    rf"{_what}( пожалуйста)?", t):
+    if re.fullmatch(rf"{prefix}(?:потише|тише|убавь|уменьши громкость|уменьши звук|еще тише){suffix}", t):
         return IntentResult(directives=[client_action("sound_quiter")])  # именно quiter — так у Яндекса
 
     if re.search(r"\b(включи|запусти)\b.*\b(блютуз|bluetooth)\b", t):
@@ -78,6 +127,8 @@ def match_music(text: str) -> tuple[str, str] | None:
     t = re.sub(r"^(алиса|слушай алиса)\s+", "", _norm(text))
     if not t:
         return None
+    if _MUSIC_STOP.fullmatch(" ".join(word for word in t.split() if word not in _OPTIONAL_WORDS)):
+        return "pause", ""
     # «мне нравится», «эта песня мне не нравится»… — короткая фраза-оценка, а не вопрос («что тебе нравится?»)
     words = t.split()
     is_rating = len(words) <= 6 and words[0] not in ("что", "кто", "почему", "как", "какая", "какой", "какие") \
