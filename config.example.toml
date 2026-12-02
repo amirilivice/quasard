@@ -54,3 +54,5 @@ latitude = 55.7558
 longitude = 37.6173
 timezone = "Europe/Moscow"
 timezone_offset_sec = 10800
+# Слово активации штатного споттера в account_config: например, "alisa" или "yandex".
+spotter = "alisa"
