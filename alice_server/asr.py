@@ -138,13 +138,15 @@ class EndpointDetector:
         tail = self._flags[-need:]
         return len(tail) >= need and not any(tail)
 
-    def speech_only(self, pcm: np.ndarray, pad_ms: int = 200, max_gap_ms: int = 300) -> np.ndarray:
+    def speech_only(self, pcm: np.ndarray, pad_ms: int = 200, max_gap_ms: int = 300,
+                    *, start_sample: int = 0) -> np.ndarray:
         """Вырезает тишину по разметке VAD: обрезает края и сжимает длинные паузы.
 
-        Модели меньше работы, а в паузах не появляются «призрачные» слова."""
+        Модели меньше работы, а в паузах не появляются «призрачные» слова.
+        start_sample — первый сэмпл команды: звук до него (буфер со словом активации) в результат не попадает."""
         flags = np.array(self._flags, dtype=bool)
         if not flags.any():
-            return pcm
+            return pcm[start_sample:]
         win, pad = self._win, max(1, pad_ms * ASR_RATE // 1000 // self._win)
         keep = flags.copy()
         for shift in range(1, pad + 1):  # расширяем речь на pad окон в обе стороны
@@ -155,8 +157,8 @@ class EndpointDetector:
         for i, k in enumerate(keep):
             gap = 0 if k else gap + 1
             if k or gap <= max_gap:
-                out.append(pcm[i * win:(i + 1) * win])
-        out.append(pcm[len(flags) * win:] if keep[-1] else pcm[:0])
+                out.append(pcm[max(i * win, start_sample):(i + 1) * win])
+        out.append(pcm[max(len(flags) * win, start_sample):] if keep[-1] else pcm[:0])
         return np.concatenate(out) if out else pcm
 
 

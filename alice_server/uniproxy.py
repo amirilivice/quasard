@@ -40,6 +40,8 @@ STREAM_SPOTTER_END = 2
 # CANCEL=7, NO_SPEECH=8
 REASON_CANCEL = 7
 REASON_NO_SPEECH = 8
+# буфер со словом активации ~2 с; маркера конца слова нет дольше 3 с звука — больше его не ждём
+SPOTTER_END_MAX_SAMPLES = 3 * 16000
 
 
 @dataclass
@@ -51,6 +53,8 @@ class VoiceRequest:
     spotter_validation: bool
     decoder: OpusStreamDecoder
     detector: EndpointDetector
+    samples_received: int = 0  # сколько сэмплов PCM пришло от колонки
+    spotter_end: int | None = None  # сэмпл, на котором пришёл маркер конца слова активации
     started: float = field(default_factory=time.monotonic)
     finalized: bool = False
     partial_no: int = 0
@@ -224,11 +228,16 @@ class UniproxySession:
         if req is None or req.finalized:
             return
         try:
-            req.detector.feed(req.decoder.feed(chunk))
+            pcm = req.decoder.feed(chunk)
+            req.samples_received += pcm.size
+            req.detector.feed(pcm)
         except Exception:
             log.exception("Ошибка обработки аудио")
             return
-        if req.detector.is_end():
+        # пока идёт буфер со словом активации, конец фразы не ищем: пауза перед словом — не конец запроса
+        awaiting_spotter_end = (req.spotter_validation and req.spotter_end is None
+                                and req.samples_received < SPOTTER_END_MAX_SAMPLES)
+        if not awaiting_spotter_end and req.detector.is_end():
             await self._finalize_voice(req, reason="vad")
 
     # ------------------------------------------------------------ System
@@ -297,6 +306,8 @@ class UniproxySession:
             return
         action = sc.get("action")
         if action == STREAM_SPOTTER_END and not req.finalized:
+            if req.spotter_end is None:
+                req.spotter_end = req.samples_received
             req.detector.mark_spotter_end()
         elif action == STREAM_CLOSE:
             reason = sc.get("reason")
@@ -321,7 +332,8 @@ class UniproxySession:
         self._current = self._spawn(self._process_voice(req))
 
     async def _process_voice(self, req: VoiceRequest) -> None:
-        pcm = req.detector.speech_only(req.decoder.pcm)  # VAD: выкидываем тишину
+        # звук до маркера конца слова нужен только детектору речи: в распознавание он не идёт
+        pcm = req.detector.speech_only(req.decoder.pcm, start_sample=req.spotter_end or 0)  # VAD: выкидываем тишину
         try:
             text = await self.svc.recognizer.transcribe(pcm) if req.detector.speech_started else ""
         except Exception:

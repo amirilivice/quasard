@@ -54,3 +54,8 @@ latitude = 55.7558
 longitude = 37.6173
 timezone = "Europe/Moscow"
 timezone_offset_sec = 10800
+# Слово активации штатного споттера в account_config: например, "alisa" или "yandex".
+spotter = "alisa"
+# onlineSpotterEnabled: колонка шлёт в начале запроса ~2 с звука со словом активации и маркер конца слова.
+# Детектор речи получает предысторию и не теряет команду, сказанную сразу после слова. false — как раньше.
+online_spotter = false

@@ -94,7 +94,7 @@ class Store:
             "alice_pro_subscription": {"enabled": False},
             "config": {
                 "account_config": {
-                    "spotter": "alisa", "jingle": False, "smartActivation": True,
+                    "spotter": d.spotter, "jingle": False, "smartActivation": True,
                     "contentAccess": "without", "childContentAccess": "children",
                     "aliceProactivity": False, "saveHistoryUsage": False,
                 },
@@ -107,7 +107,7 @@ class Store:
                 "system_config": {
                     "uniProxyUrl": "wss://uniproxy.alice.yandex.net/uni.ws",
                     "voiceDialogSettings": {"useProtoAliceApi": False},
-                    "onlineSpotterEnabled": False,
+                    "onlineSpotterEnabled": d.online_spotter,
                 },
             },
             "subscription": {"mode": "transaction"},

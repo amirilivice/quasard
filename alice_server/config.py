@@ -107,6 +107,10 @@ class DeviceCfg:
     longitude: float = 37.6173
     timezone: str = "Europe/Moscow"
     timezone_offset_sec: int = 10800
+    spotter: str = "alisa"
+    # system_config.onlineSpotterEnabled: колонка шлёт в начале VoiceInput ~2 с звука со словом активации
+    # и маркер конца слова (streamcontrol action=2). False — звук идёт уже с конца слова, маркера нет.
+    online_spotter: bool = False
 
 
 @dataclass
