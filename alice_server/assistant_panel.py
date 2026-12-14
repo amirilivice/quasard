@@ -991,7 +991,7 @@ def router(assistant):
         if routed is not None and routed.kind == "queue":
             reply = intents.IntentResult(_station_queue(assistant, device))
             can_plan = False
-        elif routed is not None and routed.kind in ("", "end", "reset"):
+        elif routed is not None and routed.kind in ("", "end", "reset", "music"):
             # Тот же встроенный маршрут, что у колонки: панель не уводит в LLM.
             reply = routed
             web = False

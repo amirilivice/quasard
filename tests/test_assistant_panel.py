@@ -213,6 +213,25 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("недоступна", (await ask()).json()["answer"])
         dialog.assert_not_called()
 
+    async def test_panel_answers_builtin_music_without_model_or_playback(self):
+        """Панель отвечает на встроенные музыкальные интенты тем же маршрутом,
+        что и колонка: без LLM, без диалога, без переключения трека (parity R-route)."""
+        from alice_server import intents
+        from unittest.mock import Mock
+
+        await self.pair()
+        dialog = Mock(side_effect=AssertionError("unexpected model request"))
+        self.a.svc.dialog = SimpleNamespace(stream=dialog)
+        for text in ("\u0432\u043a\u043b\u044e\u0447\u0438 \u043c\u043e\u044e \u0432\u043e\u043b\u043d\u0443", "\u0432\u043a\u043b\u044e\u0447\u0438 \u043c\u0443\u0437\u044b\u043a\u0443"):
+            routed = intents.route(text, self.a.tz)
+            self.assertIsNotNone(routed, text)
+            self.assertEqual(routed.kind, "music", text)
+            response = await self.client.post("/assistant/ask", json={"text": text})
+            self.assertEqual(response.status_code, 200, text)
+            self.assertEqual(response.json()["answer"], routed.text, text)
+            self.assertFalse(response.json()["spoken"], text)
+        dialog.assert_not_called()
+
     async def test_ask_uses_dialog_for_general_question(self):
         await self.pair()
         calls = []
