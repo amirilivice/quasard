@@ -14,3 +14,5 @@ yandex-music      # музыка: поиск, «Моя волна», прямы�
 protobuf          # protobuf-протокол uniproxy прошивок 3.x (alice_server/aliceapi.py)
 cryptography      # glagol-сертификаты, tools/gen_certs.py
 tzdata            # часовые пояса на Windows
+icalendar         # личный календарь по закрытой ICS-ссылке
+recurring-ical-events  # повторяющиеся события календаря

@@ -30,14 +30,17 @@ class ServerCfg:
 
 @dataclass
 class AsrCfg:
-    engine: str = "gigaam"  # gigaam | openai
+    engine: str = "gigaam"  # gigaam | openai | google
     # gigaam: v3_e2e_rnnt (лучшее качество, с пунктуацией) / v3_e2e_ctc (быстрее) / v3_rnnt (без пунктуации)
     model: str = "v3_e2e_rnnt"
     device: str = "auto"  # auto | cpu | cuda
     language: str = "ru"
     # для engine=openai (любой OpenAI-совместимый /audio/transcriptions)
+    # для engine=google: base_url — v1beta Google, model — модель транскрипции Gemini
     base_url: str = "http://127.0.0.1:8000/v1"
     api_key: str = "none"
+    # модель GigaAM для локального резерва, когда основной движок облачный
+    local_model: str = "v3_e2e_rnnt"
     # VAD / конец фразы
     vad_silence_ms: int = 700  # тишина после речи, после которой фраза считается законченной
     vad_threshold: float = 0.5  # порог Silero VAD (0..1)
@@ -45,6 +48,9 @@ class AsrCfg:
     max_utterance_ms: int = 10000
     no_speech_timeout_ms: int = 5000  # если речи так и не было
     partial_interval_ms: int = 300
+    # потолок на облачную транскрипцию: медленный, но успешный вызов не должен висеть
+    # минуту — по истечении уходит локальный резерв
+    cloud_timeout_s: float = 10.0
 
 
 @dataclass
@@ -57,14 +63,28 @@ class LlmCfg:
     temperature: float = 0.6
     max_tokens: int = 400
     timeout_s: float = 60.0
+    # Таймаут первого токена: слишком жёсткий таймаут роняет живую, но медленную модель
+    # в резерв (наблюдение 08.12: 10 ложных фолбэков при 7 с).
+    first_token_timeout: float = 8.0
+    fallback_first_token_timeout: float = 15.0
     history_turns: int = 8
     history_ttl_s: int = 300
     # Доп. поля запроса (например, выключить «размышления» Qwen). Если сервер их не примет — уберутся сами.
     extra_body: dict = field(default_factory=lambda: {"reasoning_effort": "none"})
     # Продолжать слушать после ответа, если ответ заканчивается вопросом
     listen_after_question: bool = True
+    # Резервная модель (большая на ПК), если локальная не ответила
+    fallback_base_url: str = ""
+    fallback_model: str = ""
+    fallback_api_key: str = ""
+    # Локальная модель типизированных планов подбора Emby (Ollama на том же сервере).
+    # Ответ строго проверяется по закрытому списку действий — см. emby_plan.py.
+    plan_base_url: str = "http://127.0.0.1:11434/v1"
+    plan_model: str = ""
+    plan_timeout_s: float = 10.0
+    semantic_commands: bool = False
     # Сколько ждать окончания ответа LLM после готовности первой озвученной фразы (для полного текста карточки)
-    hold_response_ms: int = 400
+    hold_response_ms: int = 250
     # Файл с системным промптом (относительно корня проекта). Если есть — перекрывает system_prompt
     # и перечитывается на лету при изменении, перезапуск не нужен.
     system_prompt_file: str = "system_prompt.txt"
@@ -77,8 +97,8 @@ class LlmCfg:
 
 @dataclass
 class TtsCfg:
-    engine: str = "f5"  # f5 | edge | openai
-    voice: str = "ru-RU-SvetlanaNeural"  # edge: ru-RU-SvetlanaNeural / ru-RU-DariyaNeural / ru-RU-DmitryNeural
+    engine: str = "f5"  # f5 | edge | openai | gemini
+    voice: str = "ru-RU-SvetlanaNeural"  # edge: ru-RU-SvetlanaNeural / …; gemini: голос Gemini (Puck, Charon, …)
     rate: str = "+0%"  # edge
     # engine=f5: адрес сервиса tools/f5_server.py; voice_id — метка эталона для кэша (сменил эталон — смени метку)
     f5_url: str = "http://127.0.0.1:8777/v1"
@@ -87,6 +107,10 @@ class TtsCfg:
     base_url: str = "http://127.0.0.1:8880/v1"
     api_key: str = "none"
     openai_model: str = "tts-1"
+    # engine=gemini: модель Gemini TTS (нативный API, base_url — v1beta Google)
+    gemini_model: str = "gemini-3.8-flash-tts"
+    # если основной сервер синтеза недоступен (например, выключен ПК) — пробуем этот
+    fallback_base_url: str = ""
     cache: bool = True
 
 
@@ -95,6 +119,15 @@ class MusicCfg:
     enabled: bool = True
     token: str = ""  # пусто — берётся из data/music_token.json (tools/music_login.py)
     quality: str = "high"  # high — mp3 320, low — 128/192
+
+
+@dataclass
+class MemoryCfg:
+    """Долговременная память: локальные эмбеддинги через Ollama /api/embed."""
+    enabled: bool = True
+    embed_url: str = "http://127.0.0.1:11434"
+    embed_model: str = "bge-m3"
+    embed_timeout: float = 10.0
 
 
 @dataclass
@@ -116,6 +149,7 @@ class Config:
     llm: LlmCfg = field(default_factory=LlmCfg)
     tts: TtsCfg = field(default_factory=TtsCfg)
     music: MusicCfg = field(default_factory=MusicCfg)
+    memory: MemoryCfg = field(default_factory=MemoryCfg)
     device: DeviceCfg = field(default_factory=DeviceCfg)
 
     @property

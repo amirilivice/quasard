@@ -5,10 +5,12 @@ uniproxy склеивает предложения в непрерывный Ogg
   f5     — F5-TTS ESpeech с клоном голоса по эталону: отдельный процесс tools/f5_server.py (env_f5)
   edge   — Microsoft Edge TTS (онлайн, без ключа) — запасной
   openai — любой OpenAI-совместимый /audio/speech
+  gemini — Google Gemini TTS (нативный API, облако); при сбое — openai по fallback_base_url
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import logging
 import re
@@ -29,6 +31,7 @@ class Synthesizer:
         self.cfg = cfg
         self.cache_dir = cache_dir / "tts_cache"
         self._lock = threading.Lock()
+        self._client = None
 
     # ------------------------------------------------------------ API
     def load(self) -> None:
@@ -47,7 +50,21 @@ class Synthesizer:
         if self.cfg.engine == "edge":
             pcm, rate = await self._edge(text)
         elif self.cfg.engine == "openai":
-            pcm, rate = await self._openai(text, self.cfg.base_url)
+            try:
+                pcm, rate = await self._openai(text, self.cfg.base_url)
+            except Exception:
+                if not getattr(self.cfg, "fallback_base_url", ""):
+                    raise
+                log.warning("Основной TTS недоступен, беру резервный", exc_info=True)
+                pcm, rate = await self._openai(text, self.cfg.fallback_base_url)
+        elif self.cfg.engine == "gemini":
+            try:
+                pcm, rate = await self._gemini(text)
+            except Exception:
+                if not getattr(self.cfg, "fallback_base_url", ""):
+                    raise
+                log.warning("Gemini TTS недоступен, беру локальный резерв", exc_info=True)
+                pcm, rate = await self._openai(text, self.cfg.fallback_base_url)
         elif self.cfg.engine == "f5":  # отдельный процесс tools/f5_server.py (клон голоса)
             pcm, rate = await self._openai(text, self.cfg.f5_url)
         else:
@@ -79,16 +96,46 @@ class Synthesizer:
         return await asyncio.to_thread(decode_to_pcm, bytes(mp3)), 48000
 
     async def _openai(self, text: str, base_url: str) -> tuple[np.ndarray, int]:
-        import httpx
+        if self._client is None:
+            import httpx
 
-        async with httpx.AsyncClient(timeout=60) as cl:
-            r = await cl.post(
-                base_url.rstrip("/") + "/audio/speech",
-                headers={"Authorization": f"Bearer {self.cfg.api_key}"},
-                json={"model": self.cfg.openai_model, "voice": self.cfg.voice, "input": text, "response_format": "wav"},
-            )
-            r.raise_for_status()
+            self._client = httpx.AsyncClient(timeout=60)
+        r = await self._client.post(
+            base_url.rstrip("/") + "/audio/speech",
+            headers={"Authorization": f"Bearer {self.cfg.api_key}"},
+            json={"model": self.cfg.openai_model, "voice": self.cfg.voice, "input": text, "response_format": "wav"},
+        )
+        r.raise_for_status()
         return await asyncio.to_thread(decode_to_pcm, r.content), 48000
+
+    async def _gemini(self, text: str) -> tuple[np.ndarray, int]:
+        if self._client is None:
+            import httpx
+
+            self._client = httpx.AsyncClient(timeout=90)
+        body = {
+            "contents": [{"parts": [{"text": text}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.cfg.voice or "Puck"}}},
+            },
+        }
+        url = self.cfg.base_url.rstrip("/") + f"/models/{self.cfg.gemini_model}:generateContent"
+        # Бесплатный тариф отдаёт ~3–4 запросов в минуту: одна пауза и повтор,
+        # иначе голос каждые пару фраз съезжает на локальный резерв.
+        for attempt in range(2):
+            r = await self._client.post(url, headers={"x-goog-api-key": self.cfg.api_key}, json=body)
+            if r.status_code == 429 and attempt == 0:
+                wait = float(r.headers.get("retry-after") or 0) or 4.0
+                log.warning("Gemini TTS 429, повторяю через %.0f с", min(wait, 15))
+                await asyncio.sleep(min(wait, 15))
+                continue
+            break
+        r.raise_for_status()
+        for part in r.json()["candidates"][0]["content"]["parts"]:
+            if "inlineData" in part:
+                return await asyncio.to_thread(decode_to_pcm, base64.b64decode(part["inlineData"]["data"])), 48000
+        raise RuntimeError("Gemini TTS вернула текст вместо аудио")
 
 
 _UNITS = {"%": " процентов", "°C": " градусов", "°": " градусов", "км/ч": " километров в час", "&": " и "}

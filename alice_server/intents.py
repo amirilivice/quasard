@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from dataclasses import dataclass, field
 
 from .protocol import client_action
+from .phrases import strip_wake_word
 
 _NUMS = {
     "ноль": 0, "один": 1, "одна": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5,
@@ -17,43 +20,104 @@ class IntentResult:
     text: str = ""  # что сказать (пусто — молча)
     directives: list[dict] = field(default_factory=list)
     reset_dialog: bool = False
+    end_dialog: bool = False
 
 
 def _norm(text: str) -> str:
     return " ".join(re.sub(r"[^\w\s]", " ", text.lower().replace("ё", "е")).split())
 
 
-def _level(words: list[str]) -> int | None:
-    for w in words:
-        if w.isdigit():
-            return int(w)
-        if w in _NUMS:
-            return _NUMS[w]
-    return None
+# Only an entire request can end speech. A song, task or quote may contain the same words.
+# Vosk sometimes splits «нахуй» or transcribes «не пизди» with a final «е».
+_END_DIALOG = re.compile(
+    r"(?:(?:ну|эй|пожалуйста|алиса) )*"
+    r"(?:(?:(?:да|но|ты|уже) ){0,2}заткнись(?: заткнись){0,2}(?: уже| ты| алиса)?|"
+    r"завали ебало|ебало завали|не пизд[ие]|(?:иди|пошла) на ?хуй|"
+    r"замолчи|выключись|стоп|stop)(?: пожалуйста)?"
+)
 
 
-def match(text: str) -> IntentResult | None:
-    t = _norm(text)
+def is_end_dialog(text: str) -> bool:
+    return _END_DIALOG.fullmatch(_norm(text)) is not None
+
+
+def _volume(text: str, t: str) -> IntentResult | None:
+    """Меняем уровень только по полной команде, без поиска первого числа в тексте."""
+    if not re.search(r"\bгромкост[ьи]\b", t):
+        return None
+    if re.search(r"\bне\b", t):
+        return IntentResult("Хорошо, громкость не меняю.")
+    request = re.fullmatch(
+        r"(?P<verb>сделай |поставь |установи |выставь |задай |измени |поменяй |можно )?"
+        r"(?:уровень громкости|громкость)(?: на колонке)? (?:на |до )?"
+        r"(?P<value>\w+)(?P<percent> процент(?:а|ов)?)?", t)
+    # Короткий вопрос о текущем уровне ничего не меняет.
+    if request and not request["verb"] and text.rstrip().endswith("?"):
+        request = None
+    if request and not re.search(r"[-−]\s*\d", text):
+        value = request["value"]
+        digits = int(value) if re.fullmatch(r"[0-9]{1,3}", value) else None
+        if request["percent"] or "%" in text:
+            # Сохраняем точное соответствие уровня и процентов. Без округления.
+            if digits is None:
+                level = next((i for i in range(10) if _number(i * 10) == value), None)
+                if value == "сто":
+                    level = 10
+            else:
+                level = digits // 10 if digits % 10 == 0 else None
+        else:
+            level = digits if digits is not None else _NUMS.get(value)
+            if value == "полную":
+                level = 10
+        if level is not None and 0 <= level <= 10:
+            return IntentResult(directives=[client_action("sound_set_level",
+                                                          {"new_level": level, "new_percent_level": level * 10})])
+    return IntentResult("Громкость не меняю. Можно задать уровень от нуля до десяти, например «громкость на пять».")
+
+
+def match(text: str, timezone: str = "Europe/Moscow") -> IntentResult | None:
+    t = _norm(strip_wake_word(text))
     t = re.sub(r"^(алиса|слушай алиса)\s+", "", t)
     words = t.split()
     if not words:
         return None
 
-    if re.fullmatch(r"(стоп|хватит|замолчи|молчи|отмена|тихо|выключись|помолчи)( пожалуйста)?", t):
+    if is_end_dialog(t):
+        return IntentResult(end_dialog=True)
+
+    if re.fullmatch(r"(?:включи|выключи|приглуши|погаси)(?: основной|главный|верхний)? (?:свет|лампу|светильник|люстру)(?: пожалуйста)?", t):
+        return IntentResult("Светильник пока не подключён к голосовому управлению.")
+
+    clock_query = re.sub(r"^(?:(?:пожалуйста|скажи|подскажи) )+| пожалуйста$", "", t)
+    date_query = " ".join(re.sub(r"\b(?:сегодня|сейчас)\b", " ", clock_query).split())
+    if re.fullmatch(r"(?:(?:какая|какое|какой) (?:дата|число)|какой день(?: недели)?|дат[ау]|сегодняшн(?:яя|юю) дат[ау]|число)", date_query):
+        now = datetime.now(ZoneInfo(timezone))
+        weekdays = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+        months = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
+        return IntentResult(f"Сегодня {weekdays[now.weekday()]}, {_day_words(now.day)} {months[now.month - 1]} {_year_words(now.year)} года.")
+    if re.fullmatch(r"(?:сейчас )?(?:который (?:сейчас )?час|сколько (?:сейчас )?(?:времени|время)(?: сейчас)?|какое (?:сейчас )?время|текущее время|время(?: сейчас)?)", clock_query):
+        now = datetime.now(ZoneInfo(timezone))
+        return IntentResult(f"Сейчас {_number(now.hour)} {_plural(now.hour, 'час', 'часа', 'часов')} "
+                            f"{_number(now.minute, feminine=True)} {_plural(now.minute, 'минута', 'минуты', 'минут')}.")
+
+    if re.fullmatch(r"(хватит|молчи|отмена|тихо|помолчи)( пожалуйста)?", t):
         return IntentResult()
 
-    if re.search(r"\b(громкость|уровень громкости|поставь громкость|сделай громкость)\b", t):
-        lvl = _level(words)
-        if lvl is not None and 0 <= lvl <= 10:
-            return IntentResult(directives=[client_action("sound_set_level",
-                                                          {"new_level": lvl, "new_percent_level": lvl * 10})])
-    _what = r"( музыку| музыка| звук| песню| трек)?"
-    if re.fullmatch(rf"(сделай|сделать|можно)?{_what} ?(погромче|громче|прибавь|увеличь громкость|еще громче)"
-                    rf"{_what}( пожалуйста)?", t):
+    polite = " ".join(re.sub(r"\bпожалуйста\b", " ", t).split())
+    volume = " ".join(re.sub(r"\b(?:чуть|немного|чуточку|слегка)\b", " ", polite).split())
+    if not text.rstrip().endswith("?"):
+        correction = re.fullmatch(r"не (?:по)?(громче|тише) а (?:по)?(тише|громче)", volume)
+        if correction and correction[1] != correction[2]:
+            volume = correction[2]
+    _what = r"( музыку| музыка| звук| громкость| песню| трек)?"
+    if re.fullmatch(rf"(сделай|сделать|поставь|можно)?{_what} ?(погромче|громче|прибавь|увеличь громкость|еще громче)"
+                    rf"{_what}", volume):
         return IntentResult(directives=[client_action("sound_louder")])
-    if re.fullmatch(rf"(сделай|сделать|можно)?{_what} ?(потише|тише|убавь|уменьши громкость|еще тише)"
-                    rf"{_what}( пожалуйста)?", t):
+    if re.fullmatch(rf"(сделай|сделать|поставь|можно)?{_what} ?(потише|тише|убавь|уменьши громкость|еще тише)"
+                    rf"{_what}", volume):
         return IntentResult(directives=[client_action("sound_quiter")])  # именно quiter — так у Яндекса
+    if result := _volume(text, polite):
+        return result
 
     if re.search(r"\b(включи|запусти)\b.*\b(блютуз|bluetooth)\b", t):
         return IntentResult("Включаю блютуз.", [client_action("start_bluetooth")])
@@ -65,17 +129,78 @@ def match(text: str) -> IntentResult | None:
     return None
 
 
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    return many if 11 <= n % 100 <= 14 else one if n % 10 == 1 else few if 2 <= n % 10 <= 4 else many
+
+
+def _number(n: int, feminine: bool = False) -> str:
+    units = ["ноль", "одна" if feminine else "один", "две" if feminine else "два", "три", "четыре", "пять", "шесть", "семь", "восемь", "девять",
+             "десять", "одиннадцать", "двенадцать", "тринадцать", "четырнадцать", "пятнадцать", "шестнадцать", "семнадцать", "восемнадцать", "девятнадцать"]
+    if n < 20:
+        return units[n]
+    return ["", "", "двадцать", "тридцать", "сорок", "пятьдесят", "шестьдесят", "семьдесят", "восемьдесят", "девяносто"][n // 10] + (" " + units[n % 10] if n % 10 else "")
+
+
+def _day_words(day: int) -> str:
+    first = ("", "первое", "второе", "третье", "четвёртое", "пятое", "шестое", "седьмое", "восьмое", "девятое",
+             "десятое", "одиннадцатое", "двенадцатое", "тринадцатое", "четырнадцатое", "пятнадцатое",
+             "шестнадцатое", "семнадцатое", "восемнадцатое", "девятнадцатое")
+    if day < 20:
+        return first[day]
+    if day in (20, 30):
+        return "двадцатое" if day == 20 else "тридцатое"
+    return _number(day // 10 * 10) + " " + first[day % 10]
+
+
+def _year_words(year: int) -> str:
+    # Родительный падеж: «две тысячи двадцать шестого года». Никаких цифр в TTS.
+    thousands = ("", "тысяча", "две тысячи", "три тысячи", "четыре тысячи", "пять тысяч",
+                 "шесть тысяч", "семь тысяч", "восемь тысяч", "девять тысяч")
+    hundreds = ("", "сто", "двести", "триста", "четыреста", "пятьсот", "шестьсот", "семьсот", "восемьсот", "девятьсот")
+    first = ("", "первого", "второго", "третьего", "четвёртого", "пятого", "шестого", "седьмого", "восьмого", "девятого",
+             "десятого", "одиннадцатого", "двенадцатого", "тринадцатого", "четырнадцатого", "пятнадцатого",
+             "шестнадцатого", "семнадцатого", "восемнадцатого", "девятнадцатого")
+    tens = {20: "двадцатого", 30: "тридцатого", 40: "сорокового", 50: "пятидесятого", 60: "шестидесятого",
+            70: "семидесятого", 80: "восьмидесятого", 90: "девяностого"}
+    k, h, rest = year // 1000, year % 1000 // 100, year % 100
+    if rest:
+        ending = first[rest] if rest < 20 else tens[rest] if rest % 10 == 0 else _number(rest // 10 * 10) + " " + first[rest % 10]
+        return " ".join(x for x in (thousands[k], hundreds[h], ending) if x)
+    if h:
+        ending = ("", "сотого", "двухсотого", "трёхсотого", "четырёхсотого", "пятисотого",
+                  "шестисотого", "семисотого", "восьмисотого", "девятисотого")[h]
+        return " ".join(x for x in (thousands[k], ending) if x)
+    return ("", "тысячного", "двухтысячного", "трёхтысячного", "четырёхтысячного", "пятитысячного",
+            "шеститысячного", "семитысячного", "восьмитысячного", "девятитысячного")[k]
+
+
 # ------------------------------------------------------------------ музыка
 
 _PLAY = r"(включи|включай|поставь|запусти|сыграй|играй|давай послушаем|хочу послушать)"
 _WAVE = r"(музыку|музычку|что нибудь|что-нибудь|мою волну|волну|мою музыку|любимое|радио)"
 
 
+def resume_after_return(text: str) -> bool:
+    back = r"я (?:вернул(?:ся|ась)|снова здесь)"
+    resume = r"(?:давай )?(?:дальше|продолжай|продолжим)(?: давай)?"
+    return not text.rstrip().endswith("?") and bool(re.fullmatch(
+        rf"(?:ну )?(?:{resume} {back}|{back} {resume})(?: пожалуйста)?", _norm(text)))
+
+
+def volume_request(text: str) -> bool:
+    return bool(re.match(r"поставь (?:пожалуйста )?(?:громкость|уровень громкости|(?:по)?громче|(?:по)?тише)\b",
+                         _norm(text)))
+
+
+def named_song(text: str) -> bool:
+    return bool(re.fullmatch(_PLAY + r" (?:пожалуйста )?(?:песню|трек|композицию) .+", _norm(text)))
+
+
 def match_music(text: str) -> tuple[str, str] | None:
     """Музыкальная команда -> (действие, запрос).
 
     Действия: wave, search, next, prev, pause, resume, what, like, dislike."""
-    t = re.sub(r"^(алиса|слушай алиса)\s+", "", _norm(text))
+    t = _norm(strip_wake_word(text))
     if not t:
         return None
     # «мне нравится», «эта песня мне не нравится»… — короткая фраза-оценка, а не вопрос («что тебе нравится?»)
@@ -92,22 +217,51 @@ def match_music(text: str) -> tuple[str, str] | None:
     if re.fullmatch(r"(дальше|следующий( трек)?|следующую( песню)?|следующая( песня)?|переключи( трек| песню)?|"
                     r"другую( песню)?|пропусти|включи следующ\w+( трек| песню)?|некст)( пожалуйста)?", t):
         return "next", ""
+    # «включи музыку дальше», «музыку дальше» — следующий трек, а не поиск по слову «дальше»
+    if re.fullmatch(_PLAY + r" (?:пожалуйста )?(?:музыку|музычку|музыка|волну|мою волну|трек|песню)?"
+                    r"(?: пожалуйста)? дальше(?: пожалуйста)?", t):
+        return "next", ""
+    if re.fullmatch(r"(музыку|музычку|музыка|волну|мою волну)( пожалуйста)? дальше(?: пожалуйста)?", t):
+        return "next", ""
     if re.fullmatch(r"(назад|предыдущ\w+( трек| песн\w+)?|верни( предыдущ\w+)?( трек| песню)?|включи предыдущ\w+( трек| песню)?)"
                     r"( пожалуйста)?", t):
         return "prev", ""
-    if re.fullmatch(r"(пауза|на паузу|поставь на паузу|останови( музыку)?|выключи музыку)( пожалуйста)?", t):
+    if re.fullmatch(r"стоп (?:выключи|останови) (?:музыку|песню|трек)(?: пожалуйста)?", t):
         return "pause", ""
-    if re.fullmatch(r"(продолжи|продолжай|играй дальше|сними с паузы|возобнови)( музыку)?( пожалуйста)?", t):
+    if re.fullmatch(r"(стоп|хватит|пауза|на паузу|поставь на паузу|останови( музыку)?|выключи музыку)( пожалуйста)?", t):
+        return "pause", ""
+    if re.fullmatch(r"(продолжи|продолжить|продолжим|продолжай|играй дальше|сними с паузы|возобнови|возобновить)( музыку)?( пожалуйста)?", t):
         return "resume", ""
-    if re.fullmatch(r"(что|кто) (сейчас |это )?(играет|поет|за песня|за трек)|как называется (эта )?(песня|трек)", t):
+    if re.fullmatch(r"(что|кто)(?: у меня)?(?: сейчас| это)?(?: играет| поет| за песня| за трек)(?: на колонке)?|"
+                    r"как называется (эта )?(песня|трек)|"
+                    r"(какая|сколько) (уже )?минут\w*(?: уже)?(?: играет| проиграл| пошло)?|(?:на|в) какой минуте", t):
         return "what", ""
+    # «Что дальше в очереди ЗГПД?», «Какие три песни дальше?», «А после этой что?» —
+    # read-only вопрос об очереди; одиночное «дальше» остаётся переключением трека.
+    if re.fullmatch(r"что(?: сейчас| вообще| будет)?(?: дальше| ещё| еще)(?: в очереди)?(?: в згпд| згпд)?|"
+                    r"что(?: сейчас| вообще)?(?: будет)? в очереди(?: что)?(?: сейчас)?(?: в згпд| згпд)?|"
+                    r"что (?:после|за) (?:этой|этого|текущей|нее|ней)(?: песни| трека| композиции)?(?: будет| играет)?|"
+                    r"(?:а |ну )?после (?:этой|этого|текущей|нее|ней|этих)(?: песни| трека| композиции)? что(?: дальше| будет)?|"
+                    r"какие(?: \w+){0,2} (?:песн\w*|трек\w*|композици\w*|следующ\w*|дальше)(?: \w+)?(?: дальше| будут| ещё)?", t):
+        return "queue", ""
+    if re.fullmatch(r"(?:музыку|музычку) (?:какую нибудь|какую то|любую) "
+                    r"(?:поставь|включи|запусти)(?: пожалуйста)?", t):
+        return "wave", ""
     m = re.fullmatch(_PLAY + r"( пожалуйста)?( " + _WAVE + r")?( пожалуйста)?", t)
     if m:
         return "wave", ""
     # без глагола — частый ответ в продолжении диалога: «Музыку», «Мою волну давай»
     if re.fullmatch(r"(давай |ну )?(музыку|музычку|мою волну|волну|музыка)( давай| включи| пожалуйста)?", t):
         return "wave", ""
-    m = re.fullmatch(_PLAY + r"( пожалуйста)?( песню| песни| трек| альбом| группу| исполнителя| плейлист)? (.+)", t)
+    # «поставь песню X следующим», «добавь X в очередь» — вставка в текущую очередь
+    m = re.fullmatch(r"(?:поставь|добавь|запиши|положи)\s+(.+?)\s+"
+                     r"(?:в очередь|очередью|следующим треком|следующей песней|следующим|следующей|"
+                     r"после текущ\w+)(?: в згпд)?( пожалуйста)?", t)
+    if m:
+        return "enqueue", re.sub(r"(?:^|\s)пожалуйста(?:\s|$)", " ", m.group(1)).strip()
+    if volume_request(t):
+        return None
+    m = re.fullmatch(_PLAY + r"( пожалуйста)?( песню| песни| трек| композицию| альбом| группу| исполнителя| плейлист)? (.+)", t)
     if m:
         query = re.sub(r"\s+пожалуйста$", "", m.group(4)).strip()
         if query and not re.fullmatch(r"(свет|блютуз|bluetooth|телевизор|будильник|таймер)\b.*", query):

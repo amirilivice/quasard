@@ -1,4 +1,4 @@
-"""Распознавание речи (GigaAM) и детектор конца фразы (Silero VAD).
+"""Распознавание речи (облако Gemini или локальный GigaAM) и детектор конца фразы (Silero VAD).
 
 Настоящий uniproxy сам решает, когда пользователь договорил: шлёт ASR.Result c
 endOfUtt=true и закрывает входной поток. Станция до этого продолжает слать микрофон,
@@ -8,8 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import io
+import json
 import logging
+import os
+import re
 import threading
+import time
+import unicodedata
 import wave
 
 from pathlib import Path
@@ -18,6 +23,7 @@ import numpy as np
 
 from .audio import ASR_RATE
 from .config import AsrCfg
+from .quiet_speech import QuietSpeech, continuous_tone
 
 log = logging.getLogger("asr")
 
@@ -90,6 +96,8 @@ class EndpointDetector:
         self._done = 0  # сколько сэмплов уже размечено
         self._vad_state = self._silero.new_state() if self._silero else None
         self.speech_started = False
+        self._realigned = False
+        self._quiet = QuietSpeech(self._silero, self.cfg.vad_threshold) if self._silero else None
 
     def feed(self, chunk: np.ndarray) -> None:
         if chunk.size == 0:
@@ -101,6 +109,12 @@ class EndpointDetector:
         block = self._audio[self._done: self._done + n * self._win]
         if self._silero is not None:
             flags = (self._silero.probs(block, self._vad_state) >= self.cfg.vad_threshold).tolist()
+            # Do not let the activation buffer count towards a quiet command.
+            skip = max(0, self._start_window - len(self._flags))
+            if skip < n:
+                extra = self._quiet.detect(block[skip * self._win:])
+                for i, heard in enumerate(extra, skip):
+                    flags[i] |= heard
         else:
             w = block.reshape(n, self._win)
             rms = np.sqrt(np.mean(w * w, axis=1) + 1e-12)
@@ -123,6 +137,12 @@ class EndpointDetector:
         """Станция прислала streamcontrol action=2: до этого шёл 2-секундный буфер с «Алиса»."""
         self._start_window = -(-len(self._audio) // self._win) + self.SPOTTER_TAIL
         self.speech_started = False
+        self._realigned = False
+        self._quiet = QuietSpeech(self._silero, self.cfg.vad_threshold) if self._silero else None
+
+    def has_speech(self) -> bool:
+        """Есть ли хоть какие-то окна речи — тихая речь ниже порога не потеряется."""
+        return any(self._flags[self._start_window:])
 
     @property
     def duration_ms(self) -> int:
@@ -138,13 +158,56 @@ class EndpointDetector:
         tail = self._flags[-need:]
         return len(tail) >= need and not any(tail)
 
-    def speech_only(self, pcm: np.ndarray, pad_ms: int = 200, max_gap_ms: int = 300) -> np.ndarray:
+    def _recover_quiet_speech(self) -> None:
+        """At finalization only, recheck weak evidence between 32 ms boundaries."""
+        if not self._quiet or self.has_speech() or sum(self._quiet.hints) < 2:
+            return
+        start = self._start_window
+        n = len(self._flags) - start - 1
+        if n < 3:
+            return
+        # A vowel split across frames can lose its acoustic support before
+        # the probability peaks. Retry once with fresh state after the wake
+        # tail, moving the boundaries 16 ms. Same PCM, gain and thresholds.
+        offset = start * self._win + self._win // 2
+        retry = QuietSpeech(self._silero, self.cfg.vad_threshold)
+        matches = retry.detect(self._audio[offset:offset + n * self._win])
+        if not any(matches):
+            return
+        self._realigned = True
+        # Each shifted frame overlaps two originals. Preserve both edges,
+        # including a quiet negation before a verb, for the existing trimmer.
+        for i, (hit, hint) in enumerate(zip(matches, retry.hints)):
+            if hit:
+                self._flags[start + i:start + i + 2] = [True, True]
+            if hint:
+                self._quiet.hints[i:i + 2] = [True, True]
+
+    def speech_only(self, pcm: np.ndarray, pad_ms: int = 480, max_gap_ms: int = 300) -> np.ndarray:
         """Вырезает тишину по разметке VAD: обрезает края и сжимает длинные паузы.
 
         Модели меньше работы, а в паузах не появляются «призрачные» слова."""
+        self._recover_quiet_speech()
+        # A stray positive on a continuous electronic tone is insufficient.
+        # Never override a sustained detection or include the wake buffer.
+        if self._quiet and not self.speech_started and self.has_speech():
+            samples = self._audio[self._start_window * self._win:self._done]
+            if continuous_tone(samples.reshape(-1, self._win)):
+                self._flags[self._start_window:] = [False] * (len(samples) // self._win)
+        # Short replies recovered only by the shifted detector can lose
+        # consonants when trimmed. Keep the original short clip intact, but
+        # never bypass trimming of the station's wake buffer or long silence.
+        if self._realigned and not self._start_window and len(pcm) <= 3 * ASR_RATE:
+            return pcm
+        # At low volume, the first confident vowel can follow an entire
+        # short word («не»). Keep its lead-in and soft syllables in pauses.
         flags = np.array(self._flags, dtype=bool)
         if not flags.any():
             return pcm
+        if self._quiet and self._quiet.hints and self.has_speech():
+            # A quiet first word (especially a negation) must survive even when
+            # only the second half of a sentence was strong enough to trigger VAD.
+            flags[self._start_window:] |= self._quiet.hints
         win, pad = self._win, max(1, pad_ms * ASR_RATE // 1000 // self._win)
         keep = flags.copy()
         for shift in range(1, pad + 1):  # расширяем речь на pad окон в обе стороны
@@ -163,25 +226,69 @@ class EndpointDetector:
 # ---------------------------------------------------------------- ASR
 
 class Recognizer:
-    """engine: gigaam (по умолчанию) | openai (внешний /v1/audio/transcriptions)."""
+    """engine: gigaam (по умолчанию) | openai (внешний /v1/audio/transcriptions)
+    | google (Gemini-транскрипция; при сбое — локальный GigaAM)."""
 
-    def __init__(self, cfg: AsrCfg) -> None:
+    def __init__(self, cfg: AsrCfg, state_dir: str | None = None) -> None:
         self.cfg = cfg
         self._model = None
+        self._model_load_lock = threading.Lock()
         self._lock = threading.Lock()
+        self._cloud_down_until = 0.0
+        self._cloud_429s = 0
+        self._cloud_slow = 0
+        self._state_path = os.path.join(state_dir, "asr_cloud.json") if state_dir else None
+        self._load_cloud_state()
+
+    def _load_cloud_state(self) -> None:
+        """Пауза облачного ASR переживает рестарт: иначе после каждого деплоя
+        первая же фраза снова долбит выключенный облачный тариф."""
+        if not self._state_path:
+            return
+        try:
+            with open(self._state_path, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            return
+        remain = float(data.get("until", 0) or 0) - time.time()
+        if remain <= 0:
+            return
+        self._cloud_down_until = time.monotonic() + remain
+        self._cloud_429s = int(data.get("n429", 0) or 0)
+        self._cloud_slow = int(data.get("nslow", 0) or 0)
+
+    def _save_cloud_state(self) -> None:
+        if not self._state_path:
+            return
+        data = {"until": time.time() + (self._cloud_down_until - time.monotonic()),
+                "n429": self._cloud_429s, "nslow": self._cloud_slow}
+        tmp = self._state_path + ".tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f)
+            os.replace(tmp, self._state_path)
+        except OSError as exc:
+            log.warning("Состояние облачного ASR не записано: %s", exc)
 
     def load(self) -> None:
         _get_silero()
-        if self._model is not None or self.cfg.engine == "openai":
-            return
-        import gigaam  # type: ignore
-        import torch
+        if self.cfg.engine in ("openai", "google"):
+            return  # облачный движок; GigaAM грузится лениво только при резерве
+        self._ensure_gigaam()
 
-        device = self.cfg.device if self.cfg.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
-        log.info("Загрузка GigaAM '%s' (device=%s)...", self.cfg.model, device)
-        self._model = gigaam.load_model(self.cfg.model, device=device)
-        self._transcribe_gigaam(np.zeros(ASR_RATE, dtype=np.float32))  # прогрев CUDA
-        log.info("GigaAM загружен")
+    def _ensure_gigaam(self) -> None:
+        with self._model_load_lock:
+            if self._model is not None:
+                return
+            import gigaam  # type: ignore
+            import torch
+
+            name = self.cfg.model if self.cfg.engine == "gigaam" else self.cfg.local_model
+            device = self.cfg.device if self.cfg.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
+            log.info("Загрузка GigaAM '%s' (device=%s)...", name, device)
+            self._model = gigaam.load_model(name, device=device)
+            self._transcribe_gigaam(np.zeros(ASR_RATE, dtype=np.float32))  # прогрев CUDA
+            log.info("GigaAM загружен")
 
     def _transcribe_gigaam(self, pcm: np.ndarray) -> str:
         import torch
@@ -194,8 +301,35 @@ class Recognizer:
             return m._decode(encoded, encoded_len, length)[0][0].strip()
 
     def _transcribe_local(self, pcm: np.ndarray) -> str:
-        self.load()
+        self._ensure_gigaam()
         return self._transcribe_gigaam(pcm[: 24 * ASR_RATE])  # .transcribe GigaAM — до 25 с
+
+    def _transcribe_google(self, pcm: np.ndarray) -> str:
+        import base64
+
+        import httpx
+
+        buf = io.BytesIO()
+        with wave.open(buf, "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(ASR_RATE)
+            w.writeframes((np.clip(pcm, -1, 1) * 32767).astype(np.int16).tobytes())
+        prompt = "Транскрибируй речь дословно. Ответь только транскрипцией, без пояснений и перевода."
+        if _is_russian(self.cfg.language):
+            prompt += (" Основной язык записи — русский. Пиши русскую речь кириллицей, сохрани иностранные названия."
+                       " Не подставляй слова, если их не слышно.")
+        body = {"contents": [{"role": "user", "parts": [
+            {"inlineData": {"mime_type": "audio/wav", "data": base64.b64encode(buf.getvalue()).decode()}},
+            {"text": prompt},
+        ]}]}
+        url = self.cfg.base_url.rstrip("/") + f"/models/{self.cfg.model}:generateContent"
+        r = httpx.post(url, headers={"x-goog-api-key": self.cfg.api_key}, json=body,
+                       timeout=self.cfg.cloud_timeout_s)
+        r.raise_for_status()
+        text = "".join(p.get("text", "") for c in r.json().get("candidates", [])
+                       for p in c.get("content", {}).get("parts", []))
+        return text.strip()
 
     def _transcribe_openai(self, pcm: np.ndarray) -> str:
         import httpx
@@ -216,25 +350,66 @@ class Recognizer:
         r.raise_for_status()
         return r.json().get("text", "").strip()
 
-    def transcribe_sync(self, pcm: np.ndarray) -> str:
-        if pcm.size < ASR_RATE // 5:
-            return ""
+    @staticmethod
+    def _normalize(pcm: np.ndarray) -> np.ndarray:
         # станция отдаёт очень тихий сигнал после VQE (пик ~ -40 дБ) — нормализуем
         peak = float(np.abs(pcm).max())
         if peak > 1e-5:
             pcm = pcm * min(0.5 / peak, 300.0)
-        if self.cfg.engine == "openai":
-            return self._transcribe_openai(pcm)
-        return self._transcribe_local(pcm)
+        return pcm
+
+    def local_variant(self, pcm: np.ndarray, *, pad: int = 0, speed: float = 1.) -> str:
+        """One local decode of the same recording. No cloud requests or shared state changes."""
+        if pad:
+            pcm = np.pad(pcm, (pad, pad))
+        if speed != 1.:
+            pcm = np.interp(np.arange(0, pcm.size, speed), np.arange(pcm.size), pcm).astype(np.float32)
+        return _usable_transcript(self._transcribe_local(self._normalize(pcm)), self.cfg.language)
+
+    def transcribe_sync(self, pcm: np.ndarray) -> str:
+        if pcm.size < ASR_RATE // 5:
+            return ""
+        pcm = self._normalize(pcm)
+        engine = self.cfg.engine
+        if engine == "google" and time.monotonic() >= self._cloud_down_until:
+            try:
+                text = self._transcribe_google(pcm)
+            except Exception as exc:
+                self._note_cloud_failure(exc)
+            else:
+                self._cloud_429s = 0
+                self._cloud_slow = 0
+                self._cloud_down_until = 0.0
+                if text := _usable_transcript(text, self.cfg.language):
+                    return text
+                log.info("Облачное ASR: непригодная транскрипция, пробую GigaAM на этой записи")
+        elif engine == "openai":
+            if text := _usable_transcript(self._transcribe_openai(pcm), self.cfg.language):
+                return text
+            log.info("Внешнее ASR: непригодная транскрипция, пробую GigaAM на этой записи")
+        return _usable_transcript(self._transcribe_local(pcm), self.cfg.language)
+
+    def _note_cloud_failure(self, exc: Exception) -> None:
+        # Облако выключается на время, а не ретраится внутри фразы: 429 на бесплатном тарифе
+        # держится часами, а зависший вызов стоит cloud_timeout_s на каждой фразе.
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status == 429:
+            self._cloud_429s += 1
+            wait = min(3600, 300 * self._cloud_429s)
+        else:
+            self._cloud_slow += 1
+            wait = min(600, 60 * self._cloud_slow)
+        self._cloud_down_until = time.monotonic() + wait
+        self._save_cloud_state()
+        log.warning("Облачное ASR: %s — локальный резерв GigaAM на %d с",
+                    "429" if status == 429 else type(exc).__name__, wait)
 
     async def transcribe(self, pcm: np.ndarray) -> str:
-        text = await asyncio.to_thread(self.transcribe_sync, pcm)
-        return _clean_hallucinations(text)
+        return await asyncio.to_thread(self.transcribe_sync, pcm)
 
 
 _HALLUCINATIONS = (
     "продолжение следует",
-    "субтитры",
     "редактор субтитров",
     "спасибо за просмотр",
     "подписывайтесь на канал",
@@ -242,7 +417,29 @@ _HALLUCINATIONS = (
 
 
 def _clean_hallucinations(text: str) -> str:
-    low = text.lower().strip(" .!")
-    if any(low.startswith(h) for h in _HALLUCINATIONS):
+    low = text.lower().strip(" .!…")
+    # Whole non-speech markers only. Keep ordinary sentences and dictated text.
+    if low in {"[тишина]", "(тишина)", "[шум]", "[музыка]", "[silence]", "[no speech]",
+               "речь не обнаружена", "нет распознанной речи", "вас не слышно"}:
         return ""
+    if any(low.startswith(h) for h in _HALLUCINATIONS) or re.match(r"^субтитры (?:сделал|сделала|создал|создала)\b", low):
+        return ""
+    return text
+
+
+def _is_russian(language: str) -> bool:
+    return language.lower().replace("_", "-").split("-", 1)[0] == "ru"
+
+
+def _usable_transcript(text: str, language: str) -> str:
+    text = _clean_hallucinations(text.strip())
+    if not any(ch.isalnum() for ch in text):
+        return ""
+    if _is_russian(language):
+        letters = [unicodedata.name(ch, "") for ch in text if ch.isalpha()]
+        unsupported = sum(not name.startswith(("CYRILLIC", "LATIN")) for name in letters)
+        # English titles and a numeric reply are legitimate. Reject a result that
+        # mostly uses a script outside the configured voice dialogue.
+        if letters and unsupported * 2 >= len(letters):
+            return ""
     return text

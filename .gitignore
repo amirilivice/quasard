@@ -19,3 +19,15 @@ logs/
 *.mp3
 *.mp4
 COMMIT_MSG.txt 
+
+# рабочий кэш стендов
+.cache/
+
+# выпуск и бэкапы не в репо
+backups/
+downloads/archive/
+downloads/*.apk
+home/*-account.json
+station_ed25519
+logs/
+tts_bench/

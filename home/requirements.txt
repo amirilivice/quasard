@@ -1,0 +1,4 @@
+# Отдельное окружение .venv-iot, Python 3.14; не устанавливать в ASR/TTS .venv.
+python-roborock==7.40.0
+fastapi
+uvicorn

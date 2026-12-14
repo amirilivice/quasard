@@ -14,14 +14,15 @@ log_level = "INFO"
 log_traffic = true        # весь JSON-трафик uniproxy в data/traffic/*.jsonl
 
 [asr]
-engine = "gigaam"         # gigaam | openai
+engine = "gigaam"         # gigaam | openai | google (Gemini-транскрипция)
 model = "v3_e2e_rnnt"     # GigaAM v3 с пунктуацией; v3_e2e_ctc — чуть быстрее
 device = "auto"           # auto | cpu | cuda
 # Silero VAD: определяет конец фразы и вырезает тишину перед распознаванием
-vad_silence_ms = 700      # пауза, после которой фраза считается законченной
+vad_silence_ms = 1000      # пауза, после которой фраза считается законченной
 vad_threshold = 0.5
 max_utterance_ms = 10000
 no_speech_timeout_ms = 5000
+cloud_timeout_s = 10.0     # потолок на облачную транскрипцию; дальше — локальный резерв
 
 [llm]
 # Любой OpenAI-совместимый API со стримингом. Groq (бесплатно): ключ на https://console.groq.com/keys
@@ -33,6 +34,9 @@ model = "qwen/qwen3.8-27b"
 # Локально через Ollama: base_url = "http://127.0.0.1:11434/v1", model = "qwen3:8b"
 temperature = 0.6
 max_tokens = 400
+# Таймаут первого токена основной и резервной модели (защита от ложных фолбэков)
+first_token_timeout = 12.0
+fallback_first_token_timeout = 25.0
 history_turns = 8
 history_ttl_s = 300        # через 5 минут тишины диалог начинается заново
 listen_after_question = true
@@ -41,10 +45,11 @@ extra_body = { reasoning_effort = "none" }  # без «размышлений» 
 # system_prompt = "..."
 
 [tts]
-engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai
-f5_url = "http://127.0.0.1:8777/v1"
-f5_voice_id = "ref_voice_1"   # метка эталона для кэша; сменил голос — смени метку
-# edge: voice = "ru-RU-SvetlanaNeural", rate = "+0%"
+engine = "openai"          # openai (локальный Silero-сервис kolonka-tts) | f5 (клон голоса) | edge | gemini
+base_url = "http://127.0.0.1:8778/v1"
+voice = "kseniya"          # динамик Silero: aidar, baya, kseniya, eugene, xenia
+# f5 (опция): f5_url = "http://127.0.0.1:8777/v1", f5_voice_id = "ref_voice_1" — метка эталона для кэша
+# edge (опция): voice = "ru-RU-SvetlanaNeural", rate = "+0%"
 
 [device]
 # Используются, если нет данных, импортированных из HAR (tools/import_har.py)
