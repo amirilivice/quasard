@@ -585,3 +585,64 @@ docs/           разбор прошивки и перехват трафика
 `bash tools/rotate_backups.sh kolonka 60` показывает результат без удаления. Параметр `--apply` разрешает удаление только каталогов релизов `pre-*` и `release-*` на проверенном пуле. Сохраняются минимум 60 последних подходящих каталогов и все копии моложе 60 суток. Ссылки, неизвестные имена и каталоги с маркером `.keep` пропускаются. Срок хранения снимков ZFS задаётся отдельно на сервере.
 
 `bash tools/sync_validation.sh` обновляет локальную проверочную копию без удалённого репозитория. Список разрешённых файлов задаётся индексом чистой проверочной копии из проверенного коммита. При добавлении новых модулей обновите этот список вместе с релизом. Скрипт проверяет SHA-256 исходников и копии, включая `alice_server/static/panel_app.js`, и создаёт локальный коммит при изменении файлов. При ошибке передачи, расхождении или незакоммиченных правках проверка завершается с ошибкой. Ключи и рабочие настройки в эту копию не входят.
+
+## Контроль лайвнеса деплоя (правка != задеплоил)
+
+Правки  попадают в работающие службы только после .
+Файл на диске бывает новее работающего процесса — дерево/коммит свежие, а прод
+отдаёт старый код. Инструмент:
+
+kolonka-bridge.service   active   enter=Mon 2026-12-14 1 script=(no .py in cmdline)            mtime=?          n/a
+kolonka-cli.service      active   enter=Mon 2026-12-14 1 script=cli_service.py                 mtime=12-08 09:41 fresh
+kolonka-proxy.service    active   enter=Mon 2026-12-14 1 script=zgpd_stream_proxy.py           mtime=12-07 17:33 fresh
+kolonka-qwen4.service    active   enter=Mon 2026-12-14 1 script=(no .py in cmdline)            mtime=?          n/a
+kolonka-tts.service      active   enter=Mon 2026-12-14 1 script=tts_silero_server.py           mtime=12-14 09:27 fresh
+kolonka-vacuum.service   active   enter=Mon 2026-12-14 1 script=(no .py in cmdline)            mtime=?          n/a
+kolonka-wake.service     active   enter=Mon 2026-12-14 1 script=wake_listener.py               mtime=12-14 09:56 fresh
+kolonka-bridge.service   active   enter=Mon 2026-12-14 1 script=(uvicorn module) mtime=bridge-files fresh
+
+OK: все активные службы kolonka свежие (mtime <= старта процесса).
+kolonka-bridge.service   active   enter=Mon 2026-12-14 1 script=(no .py in cmdline)            mtime=?          n/a
+kolonka-cli.service      active   enter=Mon 2026-12-14 1 script=cli_service.py                 mtime=12-08 09:41 fresh
+kolonka-proxy.service    active   enter=Mon 2026-12-14 1 script=zgpd_stream_proxy.py           mtime=12-07 17:33 fresh
+kolonka-qwen4.service    active   enter=Mon 2026-12-14 1 script=(no .py in cmdline)            mtime=?          n/a
+kolonka-tts.service      active   enter=Mon 2026-12-14 1 script=tts_silero_server.py           mtime=12-14 09:27 fresh
+kolonka-vacuum.service   active   enter=Mon 2026-12-14 1 script=(no .py in cmdline)            mtime=?          n/a
+kolonka-wake.service     active   enter=Mon 2026-12-14 1 script=wake_listener.py               mtime=12-14 09:56 fresh
+kolonka-bridge.service   active   enter=Mon 2026-12-14 1 script=(uvicorn module) mtime=bridge-files fresh
+
+OK: все активные службы kolonka свежие (mtime <= старта процесса).
+
+Для каждой активной службы сравнивается mtime исполняемого  (из /proc/<pid>/cmdline)
+с . STALE = файл изменён после старта процесса. Для
+kolonka-bridge (uvicorn запускается модулем, путь .py не в cmdline) отдельно
+сравниваются mtime  и .
+## Контроль лайвнеса деплоя (правка != задеплоил)
+
+Правки `/opt/kolonka` попадают в работающие службы только после `systemctl restart`.
+Файл на диске бывает новее работающего процесса — дерево/коммит «свежие», а прод
+отдаёт старый код. Инструмент:
+
+```
+python3 tools/check_deploy_liveness.py          # таблица по службам kolonka-*, exit 0 если всё fresh
+python3 tools/check_deploy_liveness.py --restart  # рестартовать обнаруженные STALE-службы
+```
+
+Для каждой активной службы сравнивается mtime исполняемого `.py` (из /proc/<pid>/cmdline)
+с `ActiveEnterTimestamp`. STALE = файл изменён после старта процесса. Для
+kolonka-bridge (uvicorn запускается модулем; путь `.py` не в cmdline) отдельно
+сравниваются mtime `alice_server/app.py` и `alice_server/assistant_panel.py`.## Контроль лайвнеса деплоя (правка != задеплоил)
+
+Правки `/opt/kolonka` попадают в работающие службы только после `systemctl restart`.
+Файл на диске бывает новее работающего процесса — дерево/коммит «свежие», а прод
+отдаёт старый код. Инструмент:
+
+```
+python3 tools/check_deploy_liveness.py          # таблица по службам kolonka-*, exit 0 если всё fresh
+python3 tools/check_deploy_liveness.py --restart  # рестартовать обнаруженные STALE-службы
+```
+
+Для каждой активной службы сравнивается mtime исполняемого `.py` (из /proc/<pid>/cmdline)
+с `ActiveEnterTimestamp`. STALE = файл изменён после старта процесса. Для
+kolonka-bridge (uvicorn запускается модулем; путь `.py` не в cmdline) отдельно
+сравниваются mtime `alice_server/app.py` и `alice_server/assistant_panel.py`.
