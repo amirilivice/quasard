@@ -2,7 +2,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
-from vacuum_service import CleanRequest, Controller, room_name
+from vacuum_service import CleanRequest, Controller
 
 
 class VacuumTests(unittest.IsolatedAsyncioTestCase):
