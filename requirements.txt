@@ -16,3 +16,7 @@ cryptography>=42,<46       # glagol-сертификаты, tools/gen_certs.py
 tzdata>=2023,<2027         # часовые пояса на Windows
 icalendar>=5,<6            # личный календарь по закрытой ICS-ссылке
 recurring-ical-events>=0,<2 # повторяющиеся события календаря
+
+# панель-тесты (sync API вне asyncio loop; 1.60+ синхронно поднимает ошибку)
+playwright>=1.56,<1.60     # панель-тесты: валидный диапазон раунда 31 (среда /devel/pw-venv)
+pytest-playwright>=0,<1  # запуск браузерных наборов панели
