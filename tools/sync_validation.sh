@@ -23,3 +23,7 @@ done
 echo "[3/3] итог"
 if [ $FAIL -eq 0 ]; then echo "SYNC_OK md5-гейт пройден: прод и валид-копия идентичны по контрольным файлам"; else echo "SYNC_FAIL: копия отстаёт/расходится — править тесты/копию, не прод"; fi
 exit $FAIL
+# авто-фиксация состояния копии в её собственный git (дрейф виден как diff, не как отставание)
+if [ -d "$VALID/.git" ]; then
+  (cd "$VALID" && git add -A && git commit -q -m "sync $(date +%F_%T) прод->валид: rsync+md5-гейт $([ $FAIL -eq 0 ] && echo OK || echo FAIL)" >/dev/null 2>&1)
+fi
