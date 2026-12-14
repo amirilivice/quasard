@@ -1,0 +1,60 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import AsyncMock
+
+from alice_server import intents
+from alice_server.config import MusicCfg
+from alice_server.music import Session, TrackInfo
+from alice_server.music_zgpd import Music
+from alice_server.uniproxy import UniproxySession
+
+
+class MusicTransportTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.music = Music(MusicCfg(), Path(self.temp.name))
+        self.track = TrackInfo("42", "Трек", "Исполнитель", 200000, "")
+        self.session = Session("list", "Плейлист", queue=[self.track], pos=0)
+        self.music.sessions["speaker"] = self.session
+
+    async def test_pause_keeps_track_and_queue(self):
+        directives = await self.music.pause_directives("speaker", "request")
+        self.assertEqual([d["name"] for d in directives], ["playback_pause"])
+        self.assertIs(self.session.current, self.track)
+        self.assertEqual(self.session.pos, 0)
+        self.assertEqual(self.session.queue, [self.track])
+
+    async def test_resume_uses_exact_device_offset(self):
+        self.music.observe_player_state("speaker", {
+            "PlayerState": "Paused", "OffsetMs": 47123,
+            "CurrentlyPlaying": {"StreamId": "42"},
+        })
+        self.music.stream_url = AsyncMock(return_value=("http://local/t/42", 320))
+        directives = await self.music.resume_directives("speaker", "request")
+        self.assertEqual(directives[0]["payload"]["stream"]["offset_ms"], 47123)
+        self.assertEqual(directives[0]["payload"]["stream"]["id"], "42")
+        self.assertEqual(self.session.pos, 0)
+
+    async def test_resume_already_playing_does_not_restart(self):
+        self.music.observe_player_state("speaker", {
+            "PlayerState": "Playing", "CurrentlyPlaying": {"StreamId": "42"}, "OffsetMs": 9999,
+        })
+        self.music.play_directives = AsyncMock()
+        self.assertEqual(await self.music.resume_directives("speaker", "request"), [])
+        self.music.play_directives.assert_not_called()
+
+    async def test_unsolicited_transport_command_is_push(self):
+        session = UniproxySession.__new__(UniproxySession)
+        session.send_json = AsyncMock()
+        await session.speak_directives([{"name": "playback_pause", "type": "client_action"}])
+        message = session.send_json.await_args.args[0]
+        self.assertEqual(message["directive"]["header"]["namespace"], "System")
+        self.assertEqual(message["directive"]["header"]["name"], "Push")
+
+    async def test_pause_and_resume_phrases(self):
+        for phrase in ("стоп", "пауза", "останови музыку", "выключи музыку"):
+            self.assertEqual(intents.match_music(phrase), ("pause", ""))
+        for phrase in ("продолжи", "продолжи музыку", "продолжай", "возобнови"):
+            self.assertEqual(intents.match_music(phrase), ("resume", ""))
