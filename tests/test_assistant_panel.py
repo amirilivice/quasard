@@ -167,6 +167,52 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("llm_fallback", data)
         self.assertIn("connections", data)
 
+    async def test_queue_matches_voice_without_model_or_playback(self):
+        from .test_music_queue_next import _stand, _fresh, _track, Session
+        from unittest.mock import Mock
+        await self.pair()
+        dialog = Mock(side_effect=AssertionError("unexpected model request"))
+        self.a.svc.dialog = SimpleNamespace(stream=dialog)
+        session = _stand()
+        self.a.svc.connections["speaker"] = {session}
+        music = session.svc.music
+        music.sessions["speaker"] = Session("list", "Песни", queue=[_track(i) for i in range(6)], pos=1)
+        _fresh(session)
+        expected = session._queue_preview()
+        self.assertIn("Песня 2", expected)
+        for text in ("что дальше в очереди ЗГПД?", "какие три песни дальше?", "а после этой что?"):
+            response = await self.client.post("/assistant/ask", json={"text": text})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["answer"], expected)
+            self.assertFalse(response.json()["spoken"])
+        self.assertEqual(music.sessions["speaker"].pos, 1)
+        for method in (music.step, music.enqueue, music.start_wave, music.play_directives):
+            method.assert_not_called()
+        dialog.assert_not_called()
+
+    async def test_queue_missing_stale_or_ambiguous_never_guesses(self):
+        from .test_music_queue_next import _stand, _fresh, _track, Session
+        from unittest.mock import Mock
+        dialog = Mock(side_effect=AssertionError("unexpected model request"))
+        self.a.svc.dialog = SimpleNamespace(stream=dialog)
+        async def ask():
+            return await self.client.post("/assistant/ask", json={"text": "что дальше в очереди ЗГПД?"})
+        self.assertEqual((await ask()).status_code, 401)
+        await self.pair()
+        self.assertIn("недоступна", (await ask()).json()["answer"])
+        s = _stand()
+        self.a.svc.connections["speaker"] = {s}
+        s.svc.music.sessions["speaker"] = Session("list", "Песни", queue=[_track(0), _track(1)], pos=0)
+        _fresh(s, age=9999)
+        self.assertIn("Нет свежих", (await ask()).json()["answer"])
+        _fresh(s)
+        s.svc.music.enabled = False
+        self.assertIn("недоступна", (await ask()).json()["answer"])
+        s.svc.music.enabled = True
+        self.a.svc.connections["other"] = {_stand("other")}
+        self.assertIn("недоступна", (await ask()).json()["answer"])
+        dialog.assert_not_called()
+
     async def test_ask_uses_dialog_for_general_question(self):
         await self.pair()
         calls = []

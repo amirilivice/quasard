@@ -249,6 +249,18 @@ def _ensure_admin(assistant) -> None:
                      ("admin", salt + "$" + _hash(password, salt), "admin", "", time.time()))
 
 
+def _station_queue(assistant, device):
+    """Read the same live session as the voice command. Never predict a queue."""
+    station, shared = assistant.store.household(device)
+    sessions = assistant.svc.connections.get(station, ()) if shared else ()
+    if len(sessions) != 1:
+        return "Не удалось определить активную колонку. Очередь сейчас недоступна."
+    session = next(iter(sessions))
+    if not getattr(getattr(session.svc, "music", None), "enabled", False):
+        return "Музыка сейчас недоступна."
+    return session._queue_preview()
+
+
 def router(assistant):
     api = APIRouter(prefix="/assistant")
     attempts = {}
@@ -976,7 +988,10 @@ def router(assistant):
         if not text or len(text) > 1000:
             raise HTTPException(422, "Нужен вопрос до 1000 символов")
         routed = intents.route(text, assistant.tz)
-        if routed is not None and routed.kind in ("", "end", "reset"):
+        if routed is not None and routed.kind == "queue":
+            reply = intents.IntentResult(_station_queue(assistant, device))
+            can_plan = False
+        elif routed is not None and routed.kind in ("", "end", "reset"):
             # Тот же встроенный маршрут, что у колонки: панель не уводит в LLM.
             reply = routed
             web = False
