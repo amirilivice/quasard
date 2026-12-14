@@ -18,7 +18,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
-from . import assistant_calendar, command_plan, maintenance, webtools
+from . import assistant_calendar, command_plan, intents, maintenance, webtools
 from .scenario_parse import parse as parse_scenario
 
 _URL_RE = re.compile(r"https?://\S+")
@@ -975,9 +975,16 @@ def router(assistant):
         text = str(data.get("text", "")).strip()
         if not text or len(text) > 1000:
             raise HTTPException(422, "Нужен вопрос до 1000 символов")
-        web = webtools.prefer_search(assistant, device, text)
-        can_plan = not web and command_plan.available(assistant, device)
-        reply = None if web else await assistant.handle(device, text)
+        routed = intents.route(text, assistant.tz)
+        if routed is not None and routed.kind in ("", "end", "reset"):
+            # Тот же встроенный маршрут, что у колонки: панель не уводит в LLM.
+            reply = routed
+            web = False
+            can_plan = False
+        else:
+            web = webtools.prefer_search(assistant, device, text)
+            can_plan = not web and command_plan.available(assistant, device)
+            reply = None if web else await assistant.handle(device, text)
         suggestion = None
         if reply is None and can_plan and command_plan.domains(text) and command_plan.available(assistant, device):
             plan = await command_plan.propose(text, assistant.svc.cfg.llm)

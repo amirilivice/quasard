@@ -1,0 +1,40 @@
+"""Паритет каналов: единый диспетчер intents.route() распознаёт read-only фразы
+очереди (R49) и прочие встроенные маршруты так же, как голосовой match_music().
+Проверяется ОДИН источник правды, а не два независимых матчерa по каналам."""
+import pytest
+
+from alice_server import intents
+
+QUEUE_PHRASES = [
+    "что дальше в очереди ЗГПД?",
+    "какие три песни дальше?",
+    "а после этой что?",
+]
+NEGATIVE = ["дальше", "что играет", "привет как дела", "включи музыку"]
+
+
+@pytest.mark.parametrize("phrase", QUEUE_PHRASES)
+def test_route_and_voice_agree_on_queue(phrase):
+    routed = intents.route(phrase)
+    voice = intents.match_music(phrase)
+    assert routed is not None, f"route() не знает очередь: {phrase}"
+    assert routed.kind == "queue", f"route().kind != queue: {phrase}"
+    assert voice is not None and voice[0] == "queue", f"голос не знает очередь: {phrase}"
+
+
+@pytest.mark.parametrize("phrase", NEGATIVE)
+def test_route_negative_not_misrouted(phrase):
+    assert intents.route(phrase) is None or intents.route(phrase).kind != "queue"
+
+
+def test_route_answers_core_intents_like_voice():
+    assert intents.route("сколько время?") is not None
+    assert intents.route("заткнись") is not None
+    assert intents.route("включи блютуз") is not None
+    assert intents.route("привет как дела") is None
+
+
+def test_intent_result_kind_defaults():
+    r = intents.IntentResult("ок")
+    assert r.kind == ""
+    assert r.end_dialog is False

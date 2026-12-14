@@ -21,6 +21,7 @@ class IntentResult:
     directives: list[dict] = field(default_factory=list)
     reset_dialog: bool = False
     end_dialog: bool = False
+    kind: str = ""  # "" — обычный ответ; "queue" — read-only вопрос об очереди; "music" — встроенная муз. команда
 
 
 def _norm(text: str) -> str:
@@ -126,6 +127,32 @@ def match(text: str, timezone: str = "Europe/Moscow") -> IntentResult | None:
 
     if re.fullmatch(r"(давай )?(начнем сначала|новый (диалог|разговор)|забудь (все|наш разговор)|сбрось (диалог|контекст))", t):
         return IntentResult("Хорошо, начнём заново.", reset_dialog=True)
+    return None
+
+
+def route(text: str, timezone: str = "Europe/Moscow") -> IntentResult | None:
+    """Единый диспетчер встроенных маршрутов для ОБОИХ каналов.
+
+    Голос (uniproxy) ходит через match()/match_music() напрямую — они остаются
+    совместимыми обёртками. Панель/чат (/assistant/ask) и любой будущий потребитель
+    вызывают route(): сначала общий match(), затем match_music(); результат один,
+    фразы «что дальше в очереди ЗГПД?» одинаково распознаются во всех каналах.
+
+    «queue» возвращается не пустым текстом (панель не уходит в LLM и не озвучивает
+    служебный маркер), а kind="queue" — вызывающий слой сам строит ответ об очереди
+    (голос уже умеет в uniproxy._queue_preview).
+    """
+    r = match(text, timezone)
+    if r is not None:
+        return r
+    m = match_music(text)
+    if m is None:
+        return None
+    action, query = m
+    if action == "queue":
+        return IntentResult(text="Вопрос об очереди обрабатывается голосовым слоем.", kind="queue")
+    if action in ("wave", "search", "next", "prev", "pause", "resume", "what", "like", "dislike", "enqueue"):
+        return IntentResult(text="Встроенная музыкальная команда: " + action + ((" «" + query + "»") if query else ""), kind="music")
     return None
 
 
