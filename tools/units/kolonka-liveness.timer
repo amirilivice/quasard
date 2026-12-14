@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic kolonka deploy-liveness check (every 30 min)
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+AccuracySec=1min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
