@@ -1,12 +1,25 @@
 """Общая обработка фразы активации перед голосовой командой."""
 from __future__ import annotations
 
+import os
 import re
+
+# Пользовательские wake-слова (мини-колонка, env WAKE_WORDS сервиса kolonka-wake).
+# Без env — штатный набор «говно»-форм из конфига сервиса (включая латинскую o).
+def _mini_wake_words() -> list[str]:
+    env = os.environ.get("WAKE_WORDS", "")
+    words = [w.strip().lower() for w in env.split(",") if w.strip()] if env else []
+    return words or ["говно", "гавно", "говна", "говне", "гoвно"]
 
 _WAKE = re.compile(
     r"^\s*(?:(?:слушай|эй)[\s,]+)?(?:алиса|алис|олиса|малиса|яндекс)"
     r"(?=$|[^\w])[\s,.!?;:—-]*", re.I,
 )
+
+
+def _mini_wake_pattern() -> re.Pattern:
+    alt = "|".join(re.escape(w) for w in sorted(_mini_wake_words(), key=len, reverse=True))
+    return re.compile(r"^\s*(?:(?:эй|ну|слушай|да)[\s,]+)?(?<![\w])(?:" + alt + r")\b[\s,.!?;:—-]+", re.I)
 
 
 # Повторно сказанное wake-word в середине фразы: снимаем только если после него
@@ -35,6 +48,7 @@ def _numbered_reply(text: str) -> bool:
 
 
 def strip_wake_word(text: str) -> str:
+    text = _mini_wake_pattern().sub("", text, count=1)
     question = "?" in text
     for _ in range(2):
         rest = _WAKE.sub("", text, count=1)

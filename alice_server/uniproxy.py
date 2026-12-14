@@ -673,6 +673,26 @@ class UniproxySession:
         if getattr(req, "interrupted", False) and intents.is_end_dialog(text):
             await self._end_speech()
             return
+        _wl = None
+        try:
+            import wake_listener as _wl
+        except Exception:  # noqa: BLE001
+            pass
+        if _wl is not None:
+            _tokens = [t.strip(".,!?;:—-") for t in text.split()]
+            if any(t.lower() in _wl.WAKE_WORDS for t in _tokens):
+                _max = getattr(_wl, "MAX_WAKE_WORDS", 5)
+                if (
+                    len(_tokens) <= _max
+                    and intents.match(text) is None
+                    and intents.match_music(text) is None
+                    and not intents.is_end_dialog(text)
+                ):
+                    # Обращение: wake-слово + короткая фраза + нет команды и не конец речи —
+                    # не уводим в LLM, просто замолкаем со should_listen=False.
+                    await self.send_json(P.vins_response(req.ref, req.request_id, self.session_id,
+                                                         req.sequence_number, "", speech="", should_listen=False))
+                    return
         await self._answer(req.ref, req.request_id, req.sequence_number, text)
 
     # ------------------------------------------------------------ текст

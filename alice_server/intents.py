@@ -39,7 +39,7 @@ _END_DIALOG = re.compile(
 
 
 def is_end_dialog(text: str) -> bool:
-    return _END_DIALOG.fullmatch(_norm(text)) is not None
+    return _END_DIALOG.fullmatch(_norm(strip_wake_word(text))) is not None
 
 
 def _volume(text: str, t: str) -> IntentResult | None:
@@ -77,7 +77,7 @@ def _volume(text: str, t: str) -> IntentResult | None:
 
 
 def match(text: str, timezone: str = "Europe/Moscow") -> IntentResult | None:
-    t = _norm(strip_wake_word(text))
+    t = _norm(strip_wake_word(strip_wake_word(text)))
     t = re.sub(r"^(алиса|слушай алиса)\s+", "", t)
     words = t.split()
     if not words:
@@ -227,7 +227,7 @@ def match_music(text: str) -> tuple[str, str] | None:
     """Музыкальная команда -> (действие, запрос).
 
     Действия: wave, search, next, prev, pause, resume, what, like, dislike."""
-    t = _norm(strip_wake_word(text))
+    t = _norm(strip_wake_word(strip_wake_word(text)))
     if not t:
         return None
     # «мне нравится», «эта песня мне не нравится»… — короткая фраза-оценка, а не вопрос («что тебе нравится?»)

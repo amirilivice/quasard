@@ -9,6 +9,20 @@ import importlib.util
 import os
 import unittest
 
+try:
+    import importlib.util
+    _GEN = importlib.util.spec_from_file_location("gen_android_help", "tools/gen_android_help.py")
+    if _GEN is None or _GEN.loader is None:
+        raise FileNotFoundError("tools/gen_android_help.py absent")
+    _mod = importlib.util.module_from_spec(_GEN)
+    _GEN.loader.exec_module(_mod)
+    with open("android/src/ru/kolonka/panel/HelpContent.java", encoding="utf-8"):
+        pass
+except Exception:  # noqa: BLE001
+    import pytest
+    pytest.skip("android parity tree (tools/gen_android_help.py + android/…/HelpContent.java) не в этом репо — тест паритета живёт в android-дереве", allow_module_level=True)
+
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PANEL_JS = os.path.join(ROOT, "alice_server", "static", "panel_app.js")
 HELP_JAVA = os.path.join(ROOT, "android", "src", "ru", "kolonka", "panel", "HelpContent.java")

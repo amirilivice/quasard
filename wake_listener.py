@@ -25,17 +25,57 @@ PORT = int(os.environ.get("WAKE_PORT", "5999"))
 CANCEL_COOLDOWN_S = 1.0
 # В гипотезах Vosk иногда встречается латиница вместо кириллицы.
 _LATIN = str.maketrans("aceoxpkmthy", "\u0430\u0441\u0435\u043e\u0445\u0440\u043a\u043c\u0442\u043d\u0443")
+_LATIN["o"] = "\u043e"  # латинская o -> кириллическая о в гипотезах Vosk
 
 
 def fix_hypothesis(text: str) -> str:
     return " ".join(w if w.strip(".,!?") == "stop" else w.translate(_LATIN) for w in text.split())
 
 
+WAKE_WORDS = [w.strip().lower() for w in os.environ.get("WAKE_WORDS", "говно,гавно,говна,говне,гoвно").split(",") if w.strip()]
+MAX_WAKE_WORDS = int(os.environ.get("MAX_WAKE_WORDS", "5"))
+SPEAKER_STATE = os.environ.get("SPEAKER_STATE", "/opt/kolonka/data/speaker_state.json")
+
+
+def _token(word: str) -> str:
+    return word.strip(".,!?;:—-")
+
+
+def wake_allowed(text: str) -> bool:
+    """Короткая речь с wake-словом — активация; длинная (фон) — нет."""
+    t = fix_hypothesis(text.lower())
+    if len(t.split()) > MAX_WAKE_WORDS:
+        return False
+    return any(_token(w) in WAKE_WORDS for w in t.split())
+
+
+def speaker_active() -> bool:
+    """Колонка говорит: состояние из файла (until/reason), сломанное = свободна."""
+    try:
+        if not SPEAKER_STATE:
+            return False
+        data = json.load(open(SPEAKER_STATE, encoding="utf-8"))
+        return time.time() < data.get("until", 0)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def control_for(text: str, *, final: bool = True) -> str | None:
-    # Partial «стоп» can become «стоп музыка» or a longer sentence.
-    if final and is_end_dialog(fix_hypothesis(text.lower())):
+    t = fix_hypothesis(text.lower())
+    words = t.split()
+    # «заткнись»/конец — отмена, даже если слово встретилось не первым.
+    if final and ("заткнись" in words or is_end_dialog(t)):
         return "cancel"
+    if not words:
+        return None
+    first = _token(words[0])
+    if first in WAKE_WORDS:
+        return "listen"
+    if first in ("эй", "ну", "слушай", "да") and len(words) > 1 and _token(words[1]) in WAKE_WORDS:
+        return "listen"
     return None
+
+
 
 
 def foreground(pcm: bytes, text: str) -> bytes | None:
