@@ -120,7 +120,7 @@ class ScenarioChoiceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_single_fuzzy_match_runs_directly(self):
         self.seed([dict(HOME)])
-        reply = await self.say("включи вечерний сценарий")
+        await self.say("включи вечерний сценарий")
         self.assertEqual(self.calls, [("emby", "on")])
         self.assertIsNone(self.ctx().get("pending"), "однозначное совпадение не требует вопроса")
 

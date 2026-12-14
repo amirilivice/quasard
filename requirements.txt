@@ -1,18 +1,18 @@
 # PyTorch с CUDA ставится отдельно (для RTX 50xx нужен cu128+):
 #   uv pip install torch torchaudio --index-url https://download.pytorch.org/whl/cu128
-fastapi
-uvicorn[standard]
-websockets
-httpx
-numpy
-av                # декодирование/кодирование Ogg/Opus (ffmpeg внутри колеса)
-gigaam @ git+https://github.com/salute-developers/GigaAM   # ASR
-onnxruntime       # Silero VAD (alice_server/assets/silero_vad.onnx)
-omegaconf
-edge-tts          # запасной TTS (онлайн, без ключа)
-yandex-music      # музыка: поиск, «Моя волна», прямые ссылки (alice_server/music.py)
-protobuf          # protobuf-протокол uniproxy прошивок 3.x (alice_server/aliceapi.py)
-cryptography      # glagol-сертификаты, tools/gen_certs.py
-tzdata            # часовые пояса на Windows
-icalendar         # личный календарь по закрытой ICS-ссылке
-recurring-ical-events  # повторяющиеся события календаря
+fastapi>=0.100,<1          # API-сервер панели и /assistant
+uvicorn[standard]>=0.30,<1 # ASGI-сервер (uvloop стандарт)
+websockets>=11,<15         # websocket uniproxy
+httpx>=0.27,<1             # Emby/ЗГПД/ТВ/календарь HTTP-клиент
+numpy>=1.26,<3             # GigaAM/VAD-математика (CPU)
+av>=12,<15                 # декодирование/кодирование Ogg/Opus (ffmpeg внутри колеса)
+gigaam @ git+https://github.com/salute-developers/GigaAM  # ASR (резерв, git-ревизия не пинится)
+onnxruntime>=1.16,<2       # Silero VAD (alice_server/assets/silero_vad.onnx)
+omegaconf>=2.1,<2.4        # конфиг GigaAM
+edge-tts>=0,<7             # запасной TTS (онлайн, без ключа)
+yandex-music>=0,<2         # музыка: поиск, «Моя волна», прямые ссылки (alice_server/music.py)
+protobuf>=4.25,<7          # protobuf-протокол uniproxy прошивок 3.x (alice_server/aliceapi.py)
+cryptography>=42,<46       # glagol-сертификаты, tools/gen_certs.py
+tzdata>=2023,<2027         # часовые пояса на Windows
+icalendar>=5,<6            # личный календарь по закрытой ICS-ссылке
+recurring-ical-events>=0,<2 # повторяющиеся события календаря

@@ -58,13 +58,13 @@ class NotesSemanticEditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_fragment_absent_changes_nothing(self):
         self.seed("корм в шкафу")
-        reply = await self.a.handle("d", "в заметке про корм замени в подвале на на полке")
+        await self.a.handle("d", "в заметке про корм замени в подвале на на полке")
         self.assertEqual(self.notes(), ["корм в шкафу"])
         self.assertEqual(self.side_effects(), (0, 0, 0))
 
     async def test_missing_note_changes_nothing(self):
         self.seed("ключи от машины")
-        reply = await self.a.handle("d", 'в заметке про корм замени "в шкафу" на "на полке"')
+        await self.a.handle("d", 'в заметке про корм замени "в шкафу" на "на полке"')
         self.assertEqual(self.notes(), ["ключи от машины"])
         self.assertEqual(self.side_effects(), (0, 0, 0))
 
@@ -77,7 +77,7 @@ class NotesSemanticEditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_quoted_fragment_is_not_a_command(self):
         self.seed("корм в шкафу")
-        reply = await self.a.handle("d", 'в заметке про корм замени "выключи телевизор" на "на полке"')
+        await self.a.handle("d", 'в заметке про корм замени "выключи телевизор" на "на полке"')
         self.assertEqual(self.notes(), ["корм в шкафу"])
         self.svc.vacuum.execute.assert_not_called()
         self.assertEqual(self.side_effects(), (0, 0, 0))
@@ -94,7 +94,7 @@ class NotesSemanticEditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_long_unambiguous_fragment_keeps_neighbours_and_fields(self):
         self.a.store.add_item("d", "note", "корм в шкафу в коридоре, запас на зиму", "старое значение")
-        reply = await self.a.handle("d", 'в заметке про корм замени "корм в шкафу в коридоре" на "корм на полке в коридоре"')
+        await self.a.handle("d", 'в заметке про корм замени "корм в шкафу в коридоре" на "корм на полке в коридоре"')
         rows = self.a.store.items("d", "note")
         self.assertEqual(rows[0]["title"], "корм на полке в коридоре, запас на зиму")
         self.assertEqual(rows[0]["value"], "старое значение")
@@ -111,7 +111,7 @@ class NotesSemanticEditTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_whole_title_edit_path_still_works(self):
         self.seed("корм в шкафу")
-        reply = await self.a.handle("d", "замени заметку корм в шкафу на корм на полке")
+        await self.a.handle("d", "замени заметку корм в шкафу на корм на полке")
         self.assertEqual(self.notes(), ["корм на полке"])
         self.assertEqual(self.side_effects(), (0, 0, 0))
 

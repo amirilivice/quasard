@@ -7,7 +7,6 @@
 ephemeral-порту; Playwright только в тестовом venv, иначе набор пропускается.
 """
 import hashlib
-import json
 import tempfile
 import threading
 import time

@@ -128,7 +128,7 @@ class WhatStatusTests(unittest.IsolatedAsyncioTestCase):
         music.step.assert_not_called()
 
     async def test_two_rooms_do_not_mix(self):
-        qa = TrackInfo("ta", "В гостиной", "А", 0, "")
+        TrackInfo("ta", "В гостиной", "А", 0, "")
         session_a, _ = _session(device="a")
         session_a._last_player_state = _state(stream="ta", title="В гостиной", artists="А")
         session_a._last_player_state_at = time.time() - 2

@@ -86,7 +86,7 @@ class WeeklyReportTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(refreshed["due"], past)
 
     async def test_missed_report_is_not_announced_after_restart(self):
-        job_id = self.a.store.add_job("d", "weekly", "Недельный отчёт", 1.0, {"days": [6]})
+        self.a.store.add_job("d", "weekly", "Недельный отчёт", 1.0, {"days": [6]})
         self.a.store.fire_due(time.time() + 10, "Europe/Moscow", lambda job, now: "должно быть пропущено")
         self.assertEqual(self.a.store.pending(time.time() + 20), [])
 

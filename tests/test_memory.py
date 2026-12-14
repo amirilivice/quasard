@@ -1,6 +1,4 @@
-import json
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -11,7 +9,7 @@ import numpy as np
 from alice_server.assistant import Assistant
 from alice_server.assistant_store import AssistantStore
 from alice_server.config import Config
-from alice_server.memory import Embedder, Memory, lexical_score
+from alice_server.memory import Memory, lexical_score
 
 
 class FakeEmbedder:

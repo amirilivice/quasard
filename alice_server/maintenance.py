@@ -10,7 +10,6 @@ import asyncio
 import re
 from dataclasses import dataclass
 
-import httpx
 
 from .assistant_time import say_due
 from .intents import _number

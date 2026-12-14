@@ -1,4 +1,3 @@
-import json
 import asyncio
 import tempfile
 import time
@@ -11,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 from alice_server.assistant import Assistant, MARKER
 from alice_server.assistant_store import AssistantStore, next_due
-from alice_server.assistant_time import duration, when
+from alice_server.assistant_time import when
 from alice_server.assistant_math import calculate
 from alice_server.config import Config
 from alice_server.webtools import forecast_indices
@@ -161,7 +160,7 @@ class AssistantTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.a.store.jobs("s")),2)
 
     async def test_alarm_snooze_recovers_after_restart_but_dismissed_alarm_does_not(self):
-        jid=self.a.store.add_job("s","alarm","подъем",time.time()-1,{"days":list(range(7))})
+        self.a.store.add_job("s","alarm","подъем",time.time()-1,{"days":list(range(7))})
         await self.a.tick()
         out=self.a.store.pending(time.time()+1)[0]
         await self.a.notification("s",MARKER+out["token"],"ref","rid")
