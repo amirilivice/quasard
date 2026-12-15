@@ -46,3 +46,15 @@ def test_pomodoro_is_not_music_search():
 
 def test_pomodoro_as_song_query_still_searches():
     assert intents.match_music("включи песню помодоро") == ("search", "помодоро")
+
+def test_domain_objects_are_not_music_searches():
+    for phrase in (
+        "запусти пылесос", "включи пылесос в коридоре", "запусти сценарий кино",
+        "поставь напоминание на завтра", "запусти уборку", "включи лоток",
+    ):
+        assert intents.match_music(phrase) is None, phrase
+        assert intents.route(phrase) is None, phrase
+
+def test_domain_words_as_song_queries_still_search():
+    assert intents.match_music("включи песню пылесос") == ("search", "пылесос")
+    assert intents.match_music("поставь песню сценарий") == ("search", "сценарий")
