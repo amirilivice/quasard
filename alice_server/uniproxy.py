@@ -1143,7 +1143,7 @@ class UniproxySession:
                         _aiter(["Назови один номер дорожки."]), [], False, force_listen=True)
                     return
                 track_command = emby.Command(track_offer[2], value=int(number[1]), item_id=track_offer[3])
-            elif intents.route(text, self.cfg.device.timezone) is None and intents.match_music(text) is None:
+            elif intents.route(text, self.cfg.device.timezone) is None and intents.match_music(text) is None and emby.match(text, active=True) is None:
                 self._track_offer = track_offer
                 await self._speak_sentences(ref, request_id, seq,
                     _aiter(["Назови номер дорожки из списка."]), [], False, force_listen=True)
