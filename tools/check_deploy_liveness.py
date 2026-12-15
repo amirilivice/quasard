@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Контроль лайвнеса деплоя + дрейфа дерева служб kolonka: правка != запущенный код.
 
-Два класса риска (главный урок проекта: прод-правки живут в /opt/kolonka и не
-всегда попадают ни в работающий процесс, ни в git):
-  1) STALE  — файл на диске новее процесса службы;
-  2) DRIFT  — рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
-     т.е. развёрнутый код расходится с историей репо (базис: урок 2026-12-13).
+Два класса риска (главный урок проекта: правки /opt/kolonka живут в рабочем
+дереве и не всегда попадают ни в процесс службы, ни в git):
+  1) STALE — файл службы на диске новее её работающего процесса;
+  2) DRIFT — рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
+     т.е. развёрнутый код расходится с историей репо.
 
 Использование:
-  python3 tools/check_deploy_liveness.py            # таблица + exit(0 если всё fresh и дерево чистое)
+  python3 tools/check_deploy_liveness.py            # exit(0 если всё fresh и дерево чистое)
   python3 tools/check_deploy_liveness.py --restart  # рестартовать STALE-службы
 """
 import argparse
@@ -20,7 +20,6 @@ from pathlib import Path
 
 ROOT = Path("/opt/kolonka")
 BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py"]
-GIT_DIR = ROOT / ".git"
 
 
 def svc_field(unit, field):
@@ -39,6 +38,18 @@ def parse_ts(ts):
         return 0.0
 
 
+def fresh(file_mtime: float, enter_epoch: float) -> bool:
+    """STALE-проверка в чистом виде: код свеж, если файл НЕ новее старта процесса.
+
+    file_mtime <= enter_epoch -> fresh. Процесс, стартовавший ПОСЛЕ правки файла,
+    гарантированно загрузил эти байты. Правило про «правка != задеплоил» живёт здесь.
+    enter_epoch == 0 (время старта неизвестно) -> считаем свежим (нет сигнала стагнации).
+    """
+    if not enter_epoch:
+        return True
+    return file_mtime <= enter_epoch
+
+
 def script_from_pid(pid):
     if not pid or not pid.isdigit():
         return "", 0.0
@@ -55,7 +66,6 @@ def script_from_pid(pid):
 
 
 def git_porcelain(repo):
-    """Возвращает (count, sample) грязных путей git-дерева, 0 если голая/нет .git."""
     if not (repo / ".git").is_dir():
         return 0, []
     try:
@@ -86,9 +96,10 @@ def main():
         script, mt = script_from_pid(pid)
         verdict = "n/a"
         if state == "active" and script:
-            fresh = mt <= enter_epoch if enter_epoch else True
-            verdict = "fresh" if fresh else "STALE(mtime>service-start)"
-            if not fresh:
+            if fresh(mt, enter_epoch):
+                verdict = "fresh"
+            else:
+                verdict = "STALE(mtime>service-start)"
                 stale.append(u)
         name = Path(script).name if script else "(no .py in cmdline)"
         mt_s = time.strftime("%m-%d %H:%M", time.localtime(mt)) if mt else "?"
@@ -101,18 +112,16 @@ def main():
         state = svc_field(u, "ActiveState")
         enter = svc_field(u, "ActiveEnterTimestamp")
         enter_epoch = parse_ts(enter)
+        all_fresh, worst = True, ""
         verdict = "n/a"
         if state == "active":
-            all_fresh, worst = True, ""
             for rel in BRIDGE_FILES:
                 p = ROOT / rel
                 if p.exists():
-                    mt = p.stat().st_mtime
-                    fresh = mt <= enter_epoch if enter_epoch else True
-                    if not fresh:
+                    if not fresh(p.stat().st_mtime, enter_epoch):
                         all_fresh, worst = False, rel
                         stale.append(u)
-            verdict = "fresh" if all_fresh else f"STALE({worst})"
+            verdict = "fresh" if all_fresh else "STALE(" + worst + ")"
         rows.append(f"{u:24} {state:8} enter={enter[:16]:16} script=(uvicorn module) "
                     f"mtime=bridge-files {verdict}")
 
