@@ -65,6 +65,16 @@ class SpokenChoices(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(self.s._music_command.await_args.args[1:], ("pause", ""))
                 self.fx.tv.execute.assert_not_awaited()
 
+    async def test_stop_forms_silent_when_conversational_and_playing(self):
+        self.s.svc.music.player_states = {"speaker": {"PlayerState": "Playing"}}
+        for phrase in ("Стоп", "Хватит", "Останови"):
+            with self.subTest(phrase=phrase):
+                self.fx.a.continue_conversation("speaker")
+                self.s._music_command.reset_mock()
+                self.assertEqual(await self.say(phrase), "")
+                self.s._music_command.assert_not_awaited()
+                self.assertFalse(self.fx.a.conversational("speaker"))
+
     async def test_stop_with_active_video_does_not_stop_tv_during_selection(self):
         self.fx.tv.active_for = lambda _: True
         self.offer()
