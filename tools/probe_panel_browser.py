@@ -108,6 +108,12 @@ def main():
             page.get_by_role("button", name="Чат", exact=True).click()
             page.wait_for_selector('input[aria-label="Вопрос или команда"]', timeout=15000)
             check("chat input after navigating to Chat", True)
+            if not mobile:
+                for screen_name in ("Записи", "Таймеры", "Сценарии", "Устройства"):
+                    page.get_by_role("button", name=screen_name, exact=True).click()
+                    page.wait_for_timeout(800)
+                    h1 = page.evaluate("() => document.querySelector('h1')?.innerText || ''")
+                    check("screen " + screen_name, screen_name in h1, "h1=" + h1[:40])
             browser.close()
         check("no page errors", not page_errors,
               "console_errors=" + str(len(console_errors)) + " (pre-login 401 expected)")
