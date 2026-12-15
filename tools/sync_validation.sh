@@ -1,6 +1,6 @@
 #!/bin/bash
 # Keep the validation repository LOCAL and its source inventory COMPLETE on the
-# set of files /opt/kolonka actually tracks (lesson 2026-12-13 risk #1: the copy
+# set of files prod actually tracks (lesson 2026-12-13 risk #1: the copy
 # never learned NEW /opt-tracked paths, because its file list was copied from the
 # copy's own ls-files, so the prod suite kept passing while validating an
 # incomplete tree). Current contract: build the file list from PRODU ls-files

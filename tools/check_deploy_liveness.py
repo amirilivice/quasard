@@ -68,8 +68,11 @@ def inventories_diverge_inner(prod, valid):
 
 def service_is_down(state: str, name: str) -> bool:
     """Активен ли контролируемый сервис. Неактивный — 5-й класс DEAD (rc1),
-    НО oneshot `kolonka-liveness.service` (выполняется и гаснет) исключение."""
-    return state != "active" and name not in SERVICE_DOWN_EXCLUDE
+    НО oneshot `kolonka-liveness.service` (выполняется и гаснет) — исключение:
+    процесс-будильник по дизайну неактивен после каждого тика и не является DEAD."""
+    if not state or not name:
+        return False
+    return state != "active" and name != "kolonka-liveness.service"
 
 
 def svc_field(unit, field):
