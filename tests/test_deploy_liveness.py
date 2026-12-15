@@ -294,6 +294,18 @@ class BackupFreshnessLogic(unittest.TestCase):
         self.assertTrue(9.0 < age < 10.0, age)
 
 
+class BridgeFilesCoverage(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+
+    def test_covers_llm_asr_tts_and_package_shape(self):
+        files = self.mod.BRIDGE_FILES
+        for must in ("alice_server/llm.py", "alice_server/asr.py", "alice_server/tts.py"):
+            self.assertIn(must, files)
+        self.assertTrue(all(f.startswith('alice_server/') and f.endswith('.py') for f in files))
+        self.assertGreaterEqual(len(files), 49)
+
+
 class ParseUnitsProbe(unittest.TestCase):
     def setUp(self):
         self.mod = _load()

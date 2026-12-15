@@ -45,9 +45,12 @@ SERVICE_DOWN_EXCLUDE = {"kolonka-liveness.service"}
 # Модули, правка которых ТРЕБУЕТ рестарта bridge (импортируются при старте uvicorn):
 # панельная route()/паритет intents + handle/conversation + реальный процесс, web-static
 # НЕ входит — раздаётся с диска на каждый запрос и не требует рестарта процесса.
-BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py",
-                "alice_server/intents.py", "alice_server/assistant.py",
-                "alice_server/uniproxy.py"]
+def _bridge_files():
+    """Все .py модули пакета (импортируются при старте uvicorn); web-static не входит - раздаётся по запросу."""
+    return sorted(str(p.relative_to(ROOT)) for p in (ROOT / "alice_server").rglob("*.py"))
+
+
+BRIDGE_FILES = _bridge_files()
 
 
 def inventories_diverge(prod_paths, valid_paths):

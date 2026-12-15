@@ -247,7 +247,7 @@ class Dialog:
                 log.warning("Основная LLM недоступна (%s), резервная на 60 секунд", type(e).__name__)
                 self._primary_retry_at = time.monotonic() + 60
                 tokens = self._tokens(messages, fallback=True)
-                first = await asyncio.wait_for(anext(tokens, None), 25)
+                first = await asyncio.wait_for(anext(tokens, None), self.cfg.fallback_first_token_timeout)
             else:
                 raise
         if first is None:
