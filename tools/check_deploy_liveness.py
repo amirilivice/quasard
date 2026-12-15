@@ -22,6 +22,10 @@ import urllib.error
 from pathlib import Path
 
 ROOT = Path("/opt/kolonka")
+# Валид-копия, с которой гоняются тесты (инвентарь = git ls-files /opt vs копия).
+# Риск №1 из заметок: на добавленных в /opt файлах (tests/tools/...) копия «не знает»
+# о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.
+VALIDATION_PATH = Path("/devel/kolonka-validation-20261207")
 # Службы-«oneshot по дизайну» (пока не работают — это штатно, не DOWN).
 SERVICE_DOWN_EXCLUDE = {"kolonka-liveness.service"}
 # Модули, правка которых ТРЕБУЕТ рестарта bridge (импортируются при старте uvicorn):
@@ -30,6 +34,20 @@ SERVICE_DOWN_EXCLUDE = {"kolonka-liveness.service"}
 BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py",
                 "alice_server/intents.py", "alice_server/assistant.py",
                 "alice_server/uniproxy.py"]
+
+
+def inventories_diverge(prod_paths, valid_paths):
+    """Чистое сравнение двух git ls-files инвентарей /opt vs валид-копия.
+
+    Возвращает (diverged: bool, sample: list). Расхождение = файлы, которые
+    отслеживает ровно один из двух (новое в /opt ещё не в копии, или убранное).
+    """
+    prod, valid = set(prod_paths), set(valid_paths)
+    extra_in_prod = sorted(p for p in prod - valid if p.strip())
+    only_in_valid = sorted(p for p in valid - prod if p.strip())
+    diverged = bool(extra_in_prod) or bool(only_in_valid)
+    sample = extra_in_prod[:5] + only_in_valid[:5]
+    return diverged, sample
 
 
 def service_is_down(state: str, name: str) -> bool:
@@ -91,6 +109,27 @@ def git_porcelain(repo):
         return len(items), items[:8]
     except Exception:
         return -1, []
+
+
+def _ls_files(repo):
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "ls-files", "-z"],
+                             capture_output=True, text=True, timeout=30)
+        return {p for p in out.stdout.split("\0") if p.strip()}
+    except Exception:
+        return set()
+
+
+def validation_inventory_diverged():
+    """Читает git ls-files /opt/kolonka и валид-копии /devel/... и сравнивает.
+
+    Инвентарь = множество отслеживаемых путей. Разошлись = в /opt добавлены (или
+    убраны) файлы, о которых валид-копия не знает → её тесты гоняются по коду,
+    которого в ней нет (риск №1 из урока). Read-only (git ls-files, без rsync).
+    Нейтрально (False,[]), если нет .git у копии/прода или нет копии на хосте."""
+    if not (ROOT / ".git").is_dir() or not (VALIDATION_PATH / ".git").is_dir():
+        return False, []
+    return inventories_diverge(_ls_files(ROOT), _ls_files(VALIDATION_PATH))
 
 
 def bridge_serving(timeout: float = 3.0):
@@ -223,6 +262,13 @@ def main():
                 r = subprocess.run(["systemctl", "restart", u], capture_output=True, text=True)
                 print(f"  restart {u}: rc={r.returncode} {r.stderr.strip()}")
     if stale or dead:
+        return 1
+    vdiv, vsample = validation_inventory_diverged()
+    if vdiv:
+        print("\nVALIDATION_INVENTORY_DRIFT: git-инвентарь /opt/kolonka расходится с валид-копией"
+              " /devel/kolonka-validation-20261207 (тесты гоняются не на том коде):")
+        for item in vsample:
+            print(f"  {item}")
         return 1
     if drift_count:
         print("\nDRIFT: рабочее дерево /opt/kolonka грязное — развёрнутый код расходится с git:")

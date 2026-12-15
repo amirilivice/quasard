@@ -80,8 +80,32 @@ class DeployLivenessFresh(unittest.TestCase):
         self.assertTrue(self.mod.fresh(9999.0, 0.0))  # время старта неизвестно -> не шумим
 
 
-def repr_path(path):
-    return f"Path({str(path)!r})"
+class ValidationInventoryMath(unittest.TestCase):
+    """риск №1 «тесты против устаревшей копии»: расхождение git-инвентаря /opt vs копия."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def test_inventories_equal_not_diverged(self):
+        div, sample = self.mod.inventories_diverge({"a", "b", "tests/x.py"}, {"a", "b", "tests/x.py"})
+        self.assertFalse(div)
+        self.assertEqual(sample, [])
+
+    def test_inventories_prod_has_extra_is_diverged(self):
+        div, sample = self.mod.inventories_diverge({"alice_server/app.py", "tests/new_drift.py"},
+                                                   {"alice_server/app.py"})
+        self.assertTrue(div)
+        self.assertIn("tests/new_drift.py", sample)
+
+    def test_inventories_valid_only_is_diverged(self):
+        div, sample = self.mod.inventories_diverge({"alice_server/app.py"},
+                                                   {"alice_server/app.py", "tools/ghost.sh"})
+        self.assertTrue(div)
+        self.assertIn("tools/ghost.sh", sample)
+
+
+if __name__ == "__main__":
+    unittest.main()
 
 
 class BridgeServingProbe(unittest.TestCase):
