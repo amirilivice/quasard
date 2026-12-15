@@ -168,3 +168,22 @@ class PanelAskAuthProbe(unittest.TestCase):
         ok, detail = self._post(exc=urllib.error.URLError("refused"))
         self.assertTrue(ok)
         self.assertIn("не удалось достучаться", detail)
+
+
+class ServiceIsDownLogic(unittest.TestCase):
+    """5-й класс: неактивная контролируемая служба = DEAD (rc1), liveness-oneshot исключён."""
+
+    def setUp(self):
+        self.down = _load().service_is_down
+
+    def test_inactive_bridge_is_dead(self):
+        self.assertTrue(self.down("inactive", "kolonka-bridge.service"))
+        self.assertTrue(self.down("failed", "kolonka-proxy.service"))
+        self.assertTrue(self.down("deactivating", "kolonka-wake.service"))
+
+    def test_active_is_not_dead(self):
+        self.assertFalse(self.down("active", "kolonka-bridge.service"))
+
+    def test_liveness_oneshot_excluded(self):
+        self.assertFalse(self.down("inactive", "kolonka-liveness.service"))
+        self.assertFalse(self.down("failed", "kolonka-liveness.service"))

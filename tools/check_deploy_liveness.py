@@ -22,12 +22,20 @@ import urllib.error
 from pathlib import Path
 
 ROOT = Path("/opt/kolonka")
+# Службы-«oneshot по дизайну» (пока не работают — это штатно, не DOWN).
+SERVICE_DOWN_EXCLUDE = {"kolonka-liveness.service"}
 # Модули, правка которых ТРЕБУЕТ рестарта bridge (импортируются при старте uvicorn):
 # панельная route()/паритет intents + handle/conversation + реальный процесс, web-static
 # НЕ входит — раздаётся с диска на каждый запрос и не требует рестарта процесса.
 BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py",
                 "alice_server/intents.py", "alice_server/assistant.py",
                 "alice_server/uniproxy.py"]
+
+
+def service_is_down(state: str, name: str) -> bool:
+    """Активен ли контролируемый сервис. Неактивный — 5-й класс DEAD (rc1),
+    НО oneshot `kolonka-liveness.service` (выполняется и гаснет) исключение."""
+    return state != "active" and name not in SERVICE_DOWN_EXCLUDE
 
 
 def svc_field(unit, field):
@@ -136,6 +144,7 @@ def main():
                             capture_output=True, text=True).stdout.splitlines() if "kolonka-" in l]
 
     stale = []
+    dead = []
     rows = []
     for u in sorted(units):
         state = svc_field(u, "ActiveState")
@@ -150,6 +159,9 @@ def main():
             else:
                 verdict = "STALE(mtime>service-start)"
                 stale.append(u)
+        elif service_is_down(state, u):
+            verdict = "DEAD(inactive/not running)"
+            dead.append(u)
         name = Path(script).name if script else "(no .py in cmdline)"
         mt_s = time.strftime("%m-%d %H:%M", time.localtime(mt)) if mt else "?"
         rows.append(f"{u:24} {state:8} enter={enter[:16]:16} script={name:30} "
@@ -202,13 +214,22 @@ def main():
             for u in stale:
                 r = subprocess.run(["systemctl", "restart", u], capture_output=True, text=True)
                 print(f"  restart {u}: rc={r.returncode} {r.stderr.strip()}")
+    if dead:
+        print("\nDEAD: служба kolonka-* неактивна (процесс не работает):")
+        for u in dead:
+            print(f"  systemctl status {u}")
+        if args.restart:
+            for u in dead:
+                r = subprocess.run(["systemctl", "restart", u], capture_output=True, text=True)
+                print(f"  restart {u}: rc={r.returncode} {r.stderr.strip()}")
+    if stale or dead:
         return 1
     if drift_count:
         print("\nDRIFT: рабочее дерево /opt/kolonka грязное — развёрнутый код расходится с git:")
         for item in drift_sample:
             print(f"  {item}")
         return 1
-    print("\nOK: службы kolonka свежие (mtime <= старта процесса) и рабочее дерево git чистое.")
+    print("\nOK: службы kolonka свежие (mtime <= старта процесса), активные, панель раздаёт / и /assistant/ask под auth, рабочее дерево git чистое.")
     return 0
 
 
