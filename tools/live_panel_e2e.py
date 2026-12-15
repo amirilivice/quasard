@@ -32,14 +32,14 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))
 
 
-def call(opener, method, path, body=None, origin=True):
+def call(opener, method, path, body=None, origin=True, timeout=10):
     data = json.dumps(body).encode() if body is not None else None
     headers = {"Content-Type": "application/json"}
     if origin:
         headers["Origin"] = BASE
     req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
     try:
-        with opener.open(req, timeout=10) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode() or "{}")
     except urllib.error.HTTPError as e:
         raw = e.read().decode()
@@ -98,6 +98,18 @@ def main():
         check("live ask music answer == routed text", body.get("answer") == (routed.text if routed else None))
         check("live ask music panel does not play", "панель плеером не управляет" in (body.get("answer") or ""))
         check("live ask music not spoken", body.get("spoken") is False)
+
+        try:
+            t0 = time.time()
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "привет как дела"}, timeout=45)
+            dt = time.time() - t0
+            ans_g = body.get("answer") or ""
+            degraded = "Модель сейчас молчит" in ans_g
+            check("live ask general 200", st == 200, "status=" + str(st) + " dt=" + format(dt, ".1f") + "s")
+            check("live ask general answered not degraded", bool(ans_g) and not degraded)
+            check("live ask general within 30s", dt < 30)
+        except Exception as e:
+            check("live ask general question", False, type(e).__name__)
 
         phrase_queue = "что дальше в очереди ЗГПД?"
         routed_q = intents.route(phrase_queue)
