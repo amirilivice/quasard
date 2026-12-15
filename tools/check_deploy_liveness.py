@@ -5,6 +5,7 @@
 дереве и не всегда попадают ни в процесс службы, ни в git):
   1) STALE — файл службы на диске новее её работающего процесса;
   2) DRIFT — рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
+  3) UNIT_DRIFT — зеркало tools/units расходится с юнитами в /etc/systemd/system;
      т.е. развёрнутый код расходится с историей репо.
 
 Использование:
@@ -50,7 +51,30 @@ def _bridge_files():
     return sorted(str(p.relative_to(ROOT)) for p in (ROOT / "alice_server").rglob("*.py"))
 
 
-BRIDGE_FILES = _bridge_files()
+BRIDGE_FILES = _bridge_files() + (["config.toml"] if (ROOT / "config.toml").exists() else [])
+
+
+def unit_mirror_drift(root, etc_path):
+    """Имена в tools/units, расходящиеся с /etc/systemd/system (зеркало юнитов служб)."""
+    mirror = Path(root) / "tools" / "units"
+    drift = []
+    if not mirror.is_dir():
+        return ["tools/units missing"]
+    for p in sorted(mirror.glob("kolonka-*")):
+        live = Path(etc_path) / p.name
+        if p.is_dir():
+            for f in sorted(p.iterdir()):
+                if f.is_file():
+                    other = live / f.name
+                    if not other.is_file() or other.read_bytes() != f.read_bytes():
+                        drift.append(p.name + "/" + f.name)
+        elif p.is_file():
+            if not live.is_file() or live.read_bytes() != p.read_bytes():
+                drift.append(p.name)
+    for p in sorted(Path(etc_path).glob("kolonka-*.service")):
+        if not (mirror / p.name).exists():
+            drift.append(p.name + " (not mirrored)")
+    return drift
 
 
 def inventories_diverge(prod_paths, valid_paths):
@@ -441,6 +465,8 @@ def main():
     rows.append("git: unpushed=" + (str(unpushed_n) if unpushed_n is not None else "unknown"))
     backup_age_h = newest_snapshot_age_hours()
     rows.append("backup: zfs-latest=" + (format(backup_age_h, ".1f") + "h" if backup_age_h is not None else "unknown") + " (limit " + str(int(BACKUP_LIMIT_HOURS)) + "h)")
+    unit_drift = unit_mirror_drift(ROOT, "/etc/systemd/system")
+    rows.append("units: mirror=" + ("ok" if not unit_drift else "DRIFT " + ",".join(unit_drift[:4])))
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -496,6 +522,11 @@ def main():
         print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "%:")
         for p in over:
             print("  " + p + ": " + format(pcts[p], ".1f") + "%")
+        return 1
+    if unit_drift:
+        print("\nUNIT_DRIFT: зеркало tools/units разошлось с установленными юнитами /etc/systemd/system:")
+        for item in unit_drift[:8]:
+            print(f"  {item}")
         return 1
     if drift_count:
         print("\nDRIFT: рабочее дерево /opt/kolonka грязное — развёрнутый код расходится с git:")

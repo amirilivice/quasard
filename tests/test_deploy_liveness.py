@@ -302,8 +302,42 @@ class BridgeFilesCoverage(unittest.TestCase):
         files = self.mod.BRIDGE_FILES
         for must in ("alice_server/llm.py", "alice_server/asr.py", "alice_server/tts.py"):
             self.assertIn(must, files)
-        self.assertTrue(all(f.startswith('alice_server/') and f.endswith('.py') for f in files))
+        others = [f for f in files if f != "config.toml"]
+        self.assertTrue(all(f.startswith('alice_server/') and f.endswith('.py') for f in others))
+        self.assertIn("config.toml", files)
         self.assertGreaterEqual(len(files), 49)
+
+
+class UnitMirrorDriftTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name) / "root"
+        self.etc = Path(self.tmp.name) / "etc"
+        (self.root / "tools" / "units").mkdir(parents=True)
+        self.etc.mkdir(parents=True)
+
+    def _pair(self, name, mirror_text, etc_text):
+        (self.root / "tools" / "units" / name).write_text(mirror_text)
+        if etc_text is not None:
+            (self.etc / name).write_text(etc_text)
+
+    def test_identical_mirrors_pass(self):
+        self._pair("kolonka-x.service", "At=1\n", "At=1\n")
+        self.assertEqual(self.mod.unit_mirror_drift(self.root, self.etc), [])
+
+    def test_drift_and_missing_detected(self):
+        self._pair("kolonka-x.service", "At=1\n", "At=2\n")
+        self._pair("kolonka-y.service", "At=1\n", None)
+        drift = self.mod.unit_mirror_drift(self.root, self.etc)
+        self.assertIn("kolonka-x.service", drift)
+        self.assertIn("kolonka-y.service", drift)
+
+    def test_unmirrored_live_unit_detected(self):
+        (self.etc / "kolonka-z.service").write_text("At=1\n")
+        drift = self.mod.unit_mirror_drift(self.root, self.etc)
+        self.assertTrue(any("kolonka-z.service" in d for d in drift))
 
 
 class ParseUnitsProbe(unittest.TestCase):
