@@ -82,6 +82,15 @@ def main():
     print(("PASS" if ok else "FAIL") + " offline vosk recognized:", repr(offline))
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    # Wake слушает только с префикса домашней подсети (WAKE_SENDER_PREFIX):
+    # биндимся на LAN-адрес, иначе allowlist отрежет инъекцию как чужую.
+    try:
+        _probe_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        _probe_sock.connect(("8.8.8.8", 80))
+        sock.bind((_probe_sock.getsockname()[0], 0))
+        _probe_sock.close()
+    except OSError:
+        pass
 
     def burst(data, pacing):
         for i in range(0, len(data), 512):
