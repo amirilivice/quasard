@@ -83,3 +83,25 @@ def test_stop_music_pause_variants():
     assert intents.match_music("стоп музыку") == ("pause", "")
     assert intents.match_music("хватит играть") == ("pause", "")
     assert intents.match_music("стоп") == ("pause", "")
+
+def test_explicit_song_noun_bypasses_unconditional_exclusions():
+    assert intents.match_music("включи песню свет") == ("search", "свет")
+    assert intents.match_music("включи песню таймер") == ("search", "таймер")
+    assert intents.match_music("поставь трек будильник") == ("search", "будильник")
+    assert intents.match_music("включи свет") is None
+
+def test_loudly_quietly_with_artist_searches_rest():
+    assert intents.match_music("включи погромче Земфира") == ("search", "земфира")
+    assert intents.match_music("включи потише Земфира") == ("search", "земфира")
+    assert intents.match_music("включи погромче") is None
+
+def test_film_rating_with_music_noun_is_like():
+    assert intents.match_music("мне нравится песня про фильм Дюна") == ("like", "")
+    assert intents.match_music("мне не нравится фильм Дюна") is None
+
+def test_modifier_prefixed_domain_objects_fall_through():
+    for phrase in (
+        "включи новый пылесос в коридоре", "запусти мой сценарий кино",
+        "поставь мне напоминание на завтра",
+    ):
+        assert intents.match_music(phrase) is None, phrase
