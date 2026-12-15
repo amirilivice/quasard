@@ -109,11 +109,13 @@ def main():
             page.wait_for_selector('input[aria-label="Вопрос или команда"]', timeout=15000)
             check("chat input after navigating to Chat", True)
             if not mobile:
-                for screen_name in ("Записи", "Таймеры", "Сценарии", "Устройства"):
+                _tour = (("Записи", "Записи"), ("Таймеры", "Таймеры и напоминания"),
+                         ("Сценарии", "Сценарии"), ("Устройства", "Состояние"))
+                for screen_name, marker in _tour:
                     page.get_by_role("button", name=screen_name, exact=True).click()
                     page.wait_for_timeout(800)
-                    h1 = page.evaluate("() => document.querySelector('h1')?.innerText || ''")
-                    check("screen " + screen_name, screen_name in h1, "h1=" + h1[:40])
+                    heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
+                    check("screen " + screen_name, any(marker in h for h in heads), "heads=" + ",".join(heads)[:80])
             browser.close()
         check("no page errors", not page_errors,
               "console_errors=" + str(len(console_errors)) + " (pre-login 401 expected)")
