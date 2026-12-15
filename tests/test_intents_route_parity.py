@@ -117,3 +117,11 @@ def test_modifier_prefixed_second_guard_and_pause_timer():
     assert intents.match_music("включи самый новый пылесос") is None
     assert intents.match_music("поставь на паузу таймер") is None
     assert intents.match_music("мне нравятся песни из фильма Дюна") == ("like", "")
+
+def test_help_volume_and_skip_forms():
+    assert intents.match("приглуши музыку").directives[0]["name"] == "sound_quiter"
+    assert intents.match("музыку потише, пожалуйста").directives[0]["name"] == "sound_quiter"
+    assert intents.match("убавь звук на колонке").directives[0]["name"] == "sound_quiter"
+    assert intents.match_music("пропусти песню") == ("next", "")
+    assert intents.match_music("пропусти эту песню") == ("next", "")
+    assert intents.match_music("добавь в очередь песню Земфиры") == ("enqueue", "песню земфиры")

@@ -111,6 +111,14 @@ def match(text: str, timezone: str = "Europe/Moscow") -> IntentResult | None:
         if correction and correction[1] != correction[2]:
             volume = correction[2]
     _what = r"( музыку| музыка| звук| громкость| песню| трек)?"
+    if re.fullmatch(r"(музыку|звук|громкость),? (?:потише|тише)(?:,? пожалуйста)?", volume):
+        return IntentResult(directives=[client_action("sound_quiter")])
+    if re.fullmatch(r"(музыку|звук),? (?:погромче|громче)(?:,? пожалуйста)?", volume):
+        return IntentResult(directives=[client_action("sound_louder")])
+    if re.fullmatch(r"приглуши(?: музыку| звук| громкость| телевизор| колонку)?(?:,? пожалуйста)?", volume):
+        return IntentResult(directives=[client_action("sound_quiter")])
+    if re.fullmatch(r"(убавь|прибавь)(?: звук| громкость| музыку)?(?: на колонке)?(?:,? пожалуйста)?", volume):
+        return IntentResult(directives=[client_action("sound_quiter" if volume.startswith("убавь") else "sound_louder")])
     if re.fullmatch(rf"(сделай|сделать|поставь|можно)?{_what} ?(погромче|громче|прибавь|увеличь громкость|еще громче)"
                     rf"{_what}", volume):
         return IntentResult(directives=[client_action("sound_louder")])
@@ -243,7 +251,7 @@ def match_music(text: str) -> tuple[str, str] | None:
             (is_rating and re.search(r"\b(нравится|понравилось|нравятся)\b", t) and not (re.search(r"\b(фильм\w*|сериал\w*|телевизор\w*|кино)\b", t) and not re.search(r"\b(песн\w*|трек\w*|саундтрек\w*|музык\w*)\b", t))):
         return "like", ""
     if re.fullmatch(r"(дальше|следующий( трек)?|следующую( песню)?|следующая( песня)?|переключи( трек| песню)?|"
-                    r"другую( песню)?|пропусти|включи следующ\w+( трек| песню)?|некст)( пожалуйста)?", t):
+                    r"другую( песню)?|пропусти(?: эту)?(?: песню| трек)?|включи следующ\w+( трек| песню)?|некст)( пожалуйста)?", t):
         return "next", ""
     # «включи музыку дальше», «музыку дальше» — следующий трек, а не поиск по слову «дальше»
     if re.fullmatch(_PLAY + r" (?:пожалуйста )?(?:музыку|музычку|музыка|волну|мою волну|трек|песню)?"
@@ -289,6 +297,9 @@ def match_music(text: str) -> tuple[str, str] | None:
                      r"после текущ\w+)(?: в згпд)?( пожалуйста)?", t)
     if m:
         return "enqueue", re.sub(r"(?:^|\s)пожалуйста(?:\s|$)", " ", m.group(1)).strip()
+    m = re.fullmatch(r"(?:добавь|положи|запиши) в очередь\s+(.+?)(?: пожалуйста)?$", t)
+    if m:
+        return "enqueue", re.sub(r"\s+пожалуйста$", "", m.group(1)).strip()
     if volume_request(t):
         return None
     m = re.fullmatch(_PLAY + r"( пожалуйста)?( песню| песни| трек| композицию| альбом| группу| исполнителя| плейлист)? (.+)", t)
