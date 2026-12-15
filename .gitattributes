@@ -1,0 +1,30 @@
+# Binary assets are never text-normalized.
+*.onnx binary
+*.webp binary
+*.png binary
+# These tracked text files currently use CRLF endings; pin them so git
+# checkout/add never flips them incidentally. Patch tooling must still
+# preserve endings byte-wise (see project lessons).
+alice_server/asr.py text eol=crlf
+alice_server/music.py text eol=crlf
+alice_server/audio.py text eol=crlf
+alice_server/http_api.py text eol=crlf
+alice_server/config.py text eol=crlf
+alice_server/aliceapi.py text eol=crlf
+alice_server/aliceapi.desc text eol=crlf
+alice_server/protocol.py text eol=crlf
+alice_server/store.py text eol=crlf
+alice_server/tts.py text eol=crlf
+alice_server/assets/SILERO_VAD_LICENSE text eol=crlf
+tools/voice_prep.py text eol=crlf
+tools/station_sim.py text eol=crlf
+tools/f5_server.py text eol=crlf
+tools/gen_certs.py text eol=crlf
+tools/activation_sim.py text eol=crlf
+tools/import_har.py text eol=crlf
+tools/music_login.py text eol=crlf
+tools/fake_llm.py text eol=crlf
+tools/start.ps1 text eol=crlf
+docs/TRAFFIC_CAPTURE.md text eol=crlf
+config.example.toml text eol=crlf
+.gitignore text eol=crlf
