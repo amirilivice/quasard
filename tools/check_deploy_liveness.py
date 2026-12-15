@@ -267,15 +267,16 @@ def disk_over(pcts, limit=DISK_LIMIT_PCT):
 
 
 def disk_pressures():
-    """Заполнение (pct) DISK_PATHS и превысившие порог. Read-only, дешево."""
+    """Заполнение (pct) DISK_PATHS, превысившие порог и отсутствующие пути. Read-only, дешево."""
     pcts = {}
+    missing = []
     for p in DISK_PATHS:
         try:
             u = shutil.disk_usage(p)
             pcts[p] = (100.0 * u.used / u.total) if u.total else 0.0
         except Exception:
-            continue
-    return disk_over(pcts), pcts
+            missing.append(p)
+    return disk_over(pcts), pcts, missing
 
 
 def sqlite_integrity(path):
@@ -336,8 +337,8 @@ def unpushed_count():
 
 
 def backup_stale(age_hours, limit=BACKUP_LIMIT_HOURS):
-    """Чистый порог: возраст новейшего снапшота строго выше лимита - алерт."""
-    return age_hours is not None and age_hours > limit
+    """Чистый порог: возраст строго выше лимита; None (снапшоты не найдены) - fail-closed, алертим."""
+    return age_hours is None or age_hours > limit
 
 
 def parse_snapshot_ts(name):
@@ -484,8 +485,10 @@ def main():
         elif state == "active":
             rows.append(f"{u:24} {state:8} panel-ask=auth-ok ({ask_detail})")
 
-    over, pcts = disk_pressures()
+    over, pcts, disk_missing = disk_pressures()
     rows.append("disk: " + " ".join(p + "=" + format(pcts.get(p, 0.0), ".1f") + "%" for p in DISK_PATHS) + " (limit " + str(DISK_LIMIT_PCT) + "%)")
+    if disk_missing:
+        rows[-1] += " missing=" + ",".join(disk_missing)
     db_ok, db_sample = db_integrity()
     rows.append("db: integrity=" + ("ok" if db_ok else "BAD " + ";".join(db_sample)))
     cert_days = cert_days_left()
@@ -552,12 +555,15 @@ def main():
         print("\nUNPUSHED: локальных коммитов нет на форке (" + str(unpushed_n) + "): git push fork HEAD:improve/hygiene-20261214")
         return 1
     if backup_stale(backup_age_h):
-        print("\nBACKUP_STALE: последний nightly ZFS-снапшот старше " + str(int(BACKUP_LIMIT_HOURS)) + "ч (возраст " + format(backup_age_h, ".1f") + "ч): проверь автосниматель и пул backups")
+        _ba = "неизвестен (снапшоты не найдены)" if backup_age_h is None else format(backup_age_h, ".1f") + "ч"
+        print("\nBACKUP_STALE: последний nightly ZFS-снапшот старше " + str(int(BACKUP_LIMIT_HOURS)) + "ч (возраст " + _ba + "): проверь автосниматель и пул backups")
         return 1
-    if over:
-        print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "%:")
+    if over or disk_missing:
+        print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "% или путь недоступен:")
         for p in over:
             print("  " + p + ": " + format(pcts[p], ".1f") + "%")
+        for p in disk_missing:
+            print("  " + p + ": НЕДОСТУПЕН (disk_usage упал)")
         return 1
     if unit_drift:
         print("\nUNIT_DRIFT: зеркало tools/units разошлось с установленными юнитами /etc/systemd/system:")

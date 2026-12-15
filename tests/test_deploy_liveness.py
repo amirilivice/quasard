@@ -267,7 +267,7 @@ class BackupFreshnessLogic(unittest.TestCase):
     def test_boundary_not_stale_and_unknown_silent(self):
         self.assertFalse(self.mod.backup_stale(48.0))
         self.assertFalse(self.mod.backup_stale(3.0))
-        self.assertFalse(self.mod.backup_stale(None))
+        self.assertTrue(self.mod.backup_stale(None))  # снапшоты не найдены - fail-closed
 
     def test_parse_snapshot_ts_valid(self):
         ts = self.mod.parse_snapshot_ts("projects-daily-20261215T022806Z-1631629")
@@ -365,6 +365,24 @@ class CertWebrootTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             self.assertTrue(self.mod.webroot_missing(str(Path(d) / "nope")))
             self.assertFalse(self.mod.webroot_missing(d))
+
+
+class DiskMissingTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+
+    def test_missing_path_reported_not_skipped(self):
+        from unittest.mock import patch
+
+        def _usage(p):
+            if p == "/srv/backups":
+                raise FileNotFoundError(p)
+            return SimpleNamespace(used=1, total=10)
+
+        with patch.object(self.mod.shutil, "disk_usage", side_effect=_usage):
+            over, pcts, missing = self.mod.disk_pressures()
+        self.assertEqual(missing, ["/srv/backups"])
+        self.assertNotIn("/srv/backups", pcts)
 
 
 class ApkDriftTests(unittest.TestCase):
