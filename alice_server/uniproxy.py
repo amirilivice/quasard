@@ -1082,9 +1082,13 @@ class UniproxySession:
                 return
             if player:
                 if domain == "video":
-                    text = "пауза на телевизоре" if player[2] == "pause" else "продолжи на телевизоре"
+                    text = {"pause": "пауза на телевизоре", "resume": "продолжи на телевизоре",
+                            "next": "дальше на телевизоре", "back": "назад на телевизоре"}.get(
+                                player[2], "продолжи на телевизоре")
                 elif domain == "music":
-                    text = "останови музыку" if player[2] == "pause" else "продолжи музыку"
+                    text = {"pause": "останови музыку", "resume": "продолжи музыку",
+                            "next": "музыку дальше", "prev": "предыдущий трек"}.get(
+                                player[2], "продолжи музыку")
             elif domain == "video":
                 text = f"включи видео {title[2]}"
             elif domain == "music":
@@ -1274,15 +1278,15 @@ class UniproxySession:
                     # No exact video match: keep normal music search, even if the TV was used earlier.
                     tv_command = None
 
-        if (tv is not None and tv_command is not None and tv_command.action in ("pause", "resume")
-                and music_cmd is not None and music_cmd[0] in ("pause", "resume")
+        _amb_pair = {"pause": "pause", "resume": "resume", "next": "next", "back": "prev"}
+        if (tv is not None and tv_command is not None and music_cmd is not None and _amb_pair.get(tv_command.action) == music_cmd[0]
                 and (self.svc.music.player_states.get(self.device_id) or {}).get("PlayerState")
                     in (("Playing", "Paused") if music_cmd[0] == "resume" else ("Playing",))
                 and not re.search(r"музык\w*|музыч\w*|песн\w*|трек\w*|волн\w*|эмби|emby|телевизор\w*|\bтв\b|фильм\w*|сериал\w*",
                                   text.lower())):
             action = tv_command.action
             self._player_offer = (self.session_id, time.monotonic() + 60, action)
-            verb = "остановить" if action == "pause" else "продолжить"
+            verb = {"pause": "остановить", "resume": "продолжить", "next": "дальше", "back": "назад"}[action]
             await self._speak_sentences(ref, request_id, seq,
                                         _aiter([f"Что {verb}: музыку или телевизор?"]),
                                         [], listen_on_question=True)

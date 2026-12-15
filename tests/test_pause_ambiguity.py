@@ -97,3 +97,26 @@ class PauseAmbiguityTests(unittest.IsolatedAsyncioTestCase):
         music.pause_directives.assert_not_called()
         emby.execute.assert_not_called()
 
+    async def test_bare_next_with_two_players_asks(self):
+        s, emby, music = self.make()
+        await s._answer("ref", "req", 1, "дальше")
+        self.assertIn("музыку или телевизор", self.said(s))
+        emby.execute.assert_not_called()
+
+    async def test_bare_prev_with_two_players_asks(self):
+        s, emby, music = self.make()
+        await s._answer("ref", "req", 1, "назад")
+        self.assertIn("музыку или телевизор", self.said(s))
+        emby.execute.assert_not_called()
+
+    async def test_next_answer_music_executes_music_only(self):
+        s, emby, music = self.make()
+        music.enabled = True
+        music.play_directives = AsyncMock(return_value=[])
+        music.step = AsyncMock(return_value=SimpleNamespace(id="t1", artists="Кто-то", title="Песня"))
+        await s._answer("ref", "req", 1, "дальше")
+        await s._answer("ref", "req", 2, "музыка")
+        emby.execute.assert_not_called()
+        music.play_directives.assert_awaited()
+
+
