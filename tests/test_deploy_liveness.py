@@ -234,7 +234,8 @@ class CertExpiryLogic(unittest.TestCase):
         self.assertFalse(self.mod.cert_expiring(84))
 
     def test_unknown_days_not_flagged(self):
-        self.assertFalse(self.mod.cert_expiring(None))
+        # Нечитаемый сертификат - fail-closed: молчать при отсутствующем файле нельзя.
+        self.assertTrue(self.mod.cert_expiring(None))
 
 
 class UnpushedLogic(unittest.TestCase):

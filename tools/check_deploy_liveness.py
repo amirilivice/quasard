@@ -302,8 +302,8 @@ def db_integrity():
 
 
 def cert_expiring(days_left, limit=CERT_LIMIT_DAYS):
-    """Чистый порог: дней до истечения строго меньше лимита (None = неизвестно, не алертим)."""
-    return days_left is not None and days_left < limit
+    """Чистый порог: дней строго меньше лимита; None (файл не читается) - fail-closed, алертим."""
+    return days_left is None or days_left < limit
 
 
 def webroot_missing(path="/var/www/letsencrypt"):
@@ -545,7 +545,8 @@ def main():
         print("\nCERT_WEBROOT: каталог /var/www/letsencrypt отсутствует — webroot-renewal сертификата упадёт: mkdir -p /var/www/letsencrypt")
         return 1
     if cert_expiring(cert_days):
-        print("\nCERT_EXPIRY: до истечения сертификата kolonka.ssh24.ru меньше " + str(CERT_LIMIT_DAYS) + " суток (осталось " + str(cert_days) + "): проверь certbot.timer")
+        _cd = "неизвестен (файл не читается)" if cert_days is None else str(cert_days) + " суток"
+        print("\nCERT_EXPIRY: сертификат kolonka.ssh24.ru недоступен или истекает меньше чем за " + str(CERT_LIMIT_DAYS) + " суток (осталось " + _cd + "): проверь certbot.timer и файл сертификата")
         return 1
     if unpushed_over(unpushed_n):
         print("\nUNPUSHED: локальных коммитов нет на форке (" + str(unpushed_n) + "): git push fork HEAD:improve/hygiene-20261214")
