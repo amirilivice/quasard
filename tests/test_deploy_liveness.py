@@ -128,3 +128,43 @@ class BridgeServingProbe(unittest.TestCase):
             serving, detail = self.mod.bridge_serving()
         self.assertFalse(serving)
         self.assertIn("URLError", detail)
+
+
+class PanelAskAuthProbe(unittest.TestCase):
+    """4-й класс: /assistant/ask не должен отвечать на routed-вопрос без сессии (200 = обход auth)."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def _post(self, status=None, exc=None):
+        from unittest.mock import patch, MagicMock
+        import urllib.error
+
+        if exc is not None:
+            with patch("urllib.request.urlopen", side_effect=exc):
+                return self.mod.panel_ask_auth()
+        cm = MagicMock()
+        cm.__enter__.return_value = SimpleNamespace(status=status)
+        cm.__exit__.return_value = False
+        with patch("urllib.request.urlopen", return_value=cm):
+            return self.mod.panel_ask_auth()
+
+    def test_ask_unauth_200_is_open_alert(self):
+        ok, detail = self._post(status=200)
+        self.assertFalse(ok)
+        self.assertIn("200", detail)
+
+    def test_ask_unauth_401_is_enforced(self):
+        ok, detail = self._post(status=401)
+        self.assertTrue(ok)
+        self.assertIn("401", detail)
+
+    def test_ask_unauth_422_is_refused_no_leak(self):
+        ok, detail = self._post(status=422)
+        self.assertTrue(ok)
+
+    def test_ask_unreachable_is_no_answer_route_dead_note(self):
+        import urllib.error
+        ok, detail = self._post(exc=urllib.error.URLError("refused"))
+        self.assertTrue(ok)
+        self.assertIn("не удалось достучаться", detail)

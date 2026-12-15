@@ -12,6 +12,7 @@
   python3 tools/check_deploy_liveness.py --restart  # рестартовать STALE-службы
 """
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -102,6 +103,29 @@ def bridge_serving(timeout: float = 3.0):
         return False, f"ERR {type(e).__name__}"
 
 
+def panel_ask_auth(timeout: float = 3.0):
+    """Не отвечает ли /assistant/ask на встроенный routed-вопрос без сессии.
+
+    Панель — это данные аккаунта; /assistant/ask обязан отклонять запрос без
+    валидной сессии (401), а тайный неаутентифицированный ответ = обход auth.
+    Доказано живьём: POST без cookie -> 401. Отправляем формулировку «очередь
+    ЗГПД» (тот самый routed kind==queue) без cookie и требуем НЕ-200 (допустимы
+    401/422/500/refused — «маршрут жив, ответа не отдано без сессии»); 200 =
+    ответ выдали без сессии -> PANEL_ASK_OPEN, rc1. Возвращает (ok, detail).
+    """
+    url = "http://127.0.0.1:9080/assistant/ask"
+    body = json.dumps({"text": "что дальше в очереди ЗГПД?"}).encode()
+    req = urllib.request.Request(url, data=body,
+                                 headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status != 200, f"HTTP {resp.status} (200 = ответ без сессии!)"
+    except urllib.error.HTTPError as e:
+        return e.code != 200, f"HTTP {e.code}"
+    except Exception as e:
+        return True, f"не удалось достучаться: {type(e).__name__} (route не живой — отдельный сигнал)"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--restart", action="store_true", help="рестартовать обнаруженные STALE-службы")
@@ -156,6 +180,13 @@ def main():
             stale.append(u)
         elif state == "active":
             rows.append(f"{u:24} {state:8} panel-serving=yes root=200")
+        # Четвёртый класс: /assistant/ask отвечает на routed-вопрос без сессии (обход auth).
+        ask_ok, ask_detail = panel_ask_auth()
+        if state == "active" and not ask_ok:
+            rows.append(f"{u:24} {state:8} panel-ask=OPEN ({ask_detail}) -> route/auth check")
+            stale.append(u)
+        elif state == "active":
+            rows.append(f"{u:24} {state:8} panel-ask=auth-ok ({ask_detail})")
 
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
