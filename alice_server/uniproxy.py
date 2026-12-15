@@ -212,6 +212,14 @@ def _prune_traffic(d, keep_days=30.0, now=None):
     return removed
 
 
+def _traffic_day(ts=None):
+    return time.strftime("%Y%m%d", time.localtime(time.time() if ts is None else ts))
+
+
+def _traffic_path(d, device_id, ts=None):
+    return d / f"{_traffic_day(ts)}_{device_id}.jsonl"
+
+
 class UniproxySession:
     def __init__(self, ws: WebSocket, svc: Services) -> None:
         self.ws = ws
@@ -243,13 +251,27 @@ class UniproxySession:
                 _prune_traffic(d)
             except Exception:
                 pass
-            self._traffic = open(d / f"{time.strftime('%Y%m%d')}_{self.device_id}.jsonl", "a", encoding="utf-8")
+            self._traffic_date = _traffic_day()
+            self._traffic = open(_traffic_path(d, self.device_id), "a", encoding="utf-8")
 
     # ------------------------------------------------------------ io
 
     def _log_traffic(self, direction: str, msg) -> None:
         if self._traffic is None:
             return
+        _today = _traffic_day()
+        if _today != getattr(self, "_traffic_date", _today):
+            self._traffic_date = _today
+            try:
+                self._traffic.close()
+            except Exception:
+                pass
+            _tdir = self.cfg.data_path / "traffic"
+            self._traffic = open(_traffic_path(_tdir, self.device_id), "a", encoding="utf-8")
+            try:
+                _prune_traffic(_tdir)
+            except Exception:
+                pass
         assistant = getattr(self.svc, "assistant", None)
         if assistant and assistant.store.setting(self.device_id, "private", False):
             return

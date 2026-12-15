@@ -5,7 +5,7 @@ import time
 import unittest
 from pathlib import Path
 
-from alice_server.uniproxy import _prune_traffic
+from alice_server.uniproxy import _prune_traffic, _traffic_day, _traffic_path
 from alice_server.tts import _prune_tts_cache
 
 
@@ -42,3 +42,20 @@ class LogPruneTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class TrafficDayLogic(unittest.TestCase):
+    def test_day_boundary_in_server_local_time(self):
+        import datetime as _dt
+
+        before = _dt.datetime(2026, 12, 15, 20, 30, tzinfo=_dt.timezone.utc).timestamp()
+        after = _dt.datetime(2026, 12, 15, 21, 30, tzinfo=_dt.timezone.utc).timestamp()
+        self.assertEqual(_traffic_day(before), time.strftime('%Y%m%d', time.localtime(before)))
+        self.assertNotEqual(_traffic_day(before), _traffic_day(after))
+
+    def test_traffic_path_uses_day_and_device(self):
+        import datetime as _dt
+
+        ts = _dt.datetime(2026, 12, 15, 10, 0, tzinfo=_dt.timezone.utc).timestamp()
+        p = _traffic_path(Path("/tmp/x"), "DEV1", ts)
+        self.assertEqual(p.name, _traffic_day(ts) + "_DEV1.jsonl")
+
