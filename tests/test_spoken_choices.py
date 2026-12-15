@@ -49,6 +49,14 @@ class SpokenChoices(unittest.IsolatedAsyncioTestCase):
                 await self.say("Не второй, а первый")
                 self.no_device()
 
+    async def test_timer_offer_repeat_reasks_interval(self):
+        self.s._timer_offer = ("A", time.monotonic() + 60)
+        again = await self.say("Повтори")
+        self.assertIn("На какое время поставить таймер?", again)
+        self.assertIsNotNone(self.s._timer_offer)
+        answer = await self.say("На пять минут")
+        self.assertIn("Таймер на пять минут запущен.", answer)
+
     async def test_stop_without_offer_and_explicit_transport_keep_pause(self):
         for command in ("Стоп", "Останови"):
             with self.subTest(command=command):

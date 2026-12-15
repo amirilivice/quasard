@@ -93,6 +93,18 @@ class MediaReplies(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(self.a.store.context("speaker"), {})
         self.assertEqual(self.a.store.jobs("speaker"), jobs)
 
+    async def test_track_repeat_restores_offer_and_lines(self):
+        self.s._track_offer = ("A", time.monotonic() + 60, "audio_index", "my-item",
+                               ["1: дорожка раз", "2: дорожка два"])
+        answer = await self.say("Повтори")
+        self.assertIn("дорожка раз", answer)
+        self.assertIn("дорожка два", answer)
+        self.assertIsNotNone(self.s._track_offer)
+        await self.say("Второй")
+        self.tv.execute.assert_awaited()
+        self.assertEqual(self.tv.execute.await_args.args[0].action, "audio_index")
+        self.assertEqual(self.tv.execute.await_args.args[0].value, 2)
+
     async def test_cancel_removes_other_local_offers_without_touching_a_draft(self):
         self.a.store.set_context("speaker", pending="scenario_draft", name="Утро", dialog="A")
         self.s._media_domain_offer = ("A", time.monotonic() + 60, "Город")

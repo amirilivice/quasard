@@ -1083,6 +1083,11 @@ class UniproxySession:
                 text = f"включи видео {title[2]}"
             elif domain == "music":
                 text = f"включи песню {title[2]}"
+        if timer and media_choices.repeat(text):
+            self._timer_offer = timer
+            await self._speak_sentences(ref, request_id, seq,
+                _aiter(["На какое время поставить таймер?"]), [], listen_on_question=False, force_listen=True)
+            return
         interpreted = timer_reply(interpret_voice(text), bool(timer))
         if interpreted is None:
             self._clear_offers()
@@ -1107,6 +1112,10 @@ class UniproxySession:
             return
         track_command = None
         if track_offer:
+            if media_choices.repeat(text) and len(track_offer) > 4:
+                self._track_offer = track_offer
+                await self._speak_sentences(ref, request_id, seq, _aiter(track_offer[4]), [], False, force_listen=True)
+                return
             # Spoken numbers are additive. Two partial recognitions must not select a different track.
             words = emby.normal(text).removesuffix(" пожалуйста").split()
             numbered = " ".join(emby.spoken_numbers(token) for token in words)
@@ -1299,8 +1308,9 @@ class UniproxySession:
                 speech = await tv.execute(tv_command, self.device_id)
             if tv_command.action in ("audio_list", "sub_list") and getattr(tv, "last_track_item", None):
                 index_action = "audio_index" if tv_command.action == "audio_list" else "subtitle_index"
-                self._track_offer = (self.session_id, time.monotonic() + 60, index_action, tv.last_track_item)
-                await self._speak_sentences(ref, request_id, seq, _aiter(speech.splitlines()), [],
+                _track_lines = speech.splitlines()
+                self._track_offer = (self.session_id, time.monotonic() + 60, index_action, tv.last_track_item, _track_lines)
+                await self._speak_sentences(ref, request_id, seq, _aiter(_track_lines), [],
                                             listen_on_question=False, force_listen=True)
                 return
             if assistant:
