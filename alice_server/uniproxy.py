@@ -993,7 +993,9 @@ class UniproxySession:
         search = getattr(self, "_search_offer", None)
         self._search_offer = None
         offer = getattr(self, "_command_offer", None)
-        self._command_offer = None
+        if offer and not (offer[0] == self.session_id and time.monotonic() < offer[1]):
+            self._command_offer = None
+            offer = None
         if assistant:
             notification = await assistant.notification(self.device_id, text, ref, request_id)
             if notification is not None:
@@ -1036,6 +1038,7 @@ class UniproxySession:
             yes = re.fullmatch(r"(?:да|подтверждаю|да[ ,]+(?:выполни|давай))[.!]?", text.strip(), re.I)
             no = re.fullmatch(r"(?:нет|отмена|не надо|не делай|отмени)[.!]?", text.strip(), re.I)
             if yes or no:
+                self._command_offer = None
                 if (yes and event_id and turn is self._command_turn and session == self.session_id
                         and time.monotonic() < expires and event_id != source_event
                         and command_plan.bind(assistant, self.device_id, plan) == plan):

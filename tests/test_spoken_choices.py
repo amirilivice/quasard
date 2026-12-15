@@ -57,6 +57,21 @@ class SpokenChoices(unittest.IsolatedAsyncioTestCase):
         answer = await self.say("На пять минут")
         self.assertIn("Таймер на пять минут запущен.", answer)
 
+    async def test_command_offer_survives_timer_repeat_turn(self):
+        import time as _time
+
+        from alice_server.command_plan import Plan
+
+        s = self.s
+        s._timer_offer = (s.session_id, _time.monotonic() + 60)
+        s._command_offer = (s.session_id, _time.monotonic() + 45, "evt-1",
+                            Plan(command="поставь таймер на семь минут", action=True, voice_only=False))
+        await self.say("Повтори")
+        self.assertIsNotNone(s._command_offer)
+        await self.say("На пять минут")
+        await self.say("Да")
+        self.assertIsNone(s._command_offer)
+
     async def test_stop_without_offer_and_explicit_transport_keep_pause(self):
         for command in ("Стоп", "Останови"):
             with self.subTest(command=command):
