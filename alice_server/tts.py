@@ -40,6 +40,11 @@ def _prune_tts_cache(cache_dir, keep_days=30.0, now=None):
     return removed
 
 
+def _cache_prune_due(writes, every=100):
+    """Пора ли чистить кэш: каждые every записей (0 - не пора)."""
+    return writes > 0 and writes % every == 0
+
+
 class Synthesizer:
     def __init__(self, cfg: TtsCfg, cache_dir: Path) -> None:
         self.cfg = cfg
@@ -51,6 +56,7 @@ class Synthesizer:
             pass
         self._lock = threading.Lock()
         self._client = None
+        self._cache_writes = 0
 
     # ------------------------------------------------------------ API
     def load(self) -> None:
@@ -92,6 +98,9 @@ class Synthesizer:
         if self.cfg.cache:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             np.savez(cached, pcm=pcm.astype(np.float16), rate=rate)
+            self._cache_writes = getattr(self, "_cache_writes", 0) + 1
+            if _cache_prune_due(self._cache_writes):
+                _prune_tts_cache(self.cache_dir)
         return pcm, rate
 
     async def synth(self, text: str) -> bytes:

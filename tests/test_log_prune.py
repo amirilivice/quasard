@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from alice_server.uniproxy import _prune_traffic, _traffic_day, _traffic_path
-from alice_server.tts import _prune_tts_cache
+from alice_server.tts import _cache_prune_due, _prune_tts_cache
 
 
 class LogPruneTests(unittest.TestCase):
@@ -58,4 +58,15 @@ class TrafficDayLogic(unittest.TestCase):
         ts = _dt.datetime(2026, 12, 15, 10, 0, tzinfo=_dt.timezone.utc).timestamp()
         p = _traffic_path(Path("/tmp/x"), "DEV1", ts)
         self.assertEqual(p.name, _traffic_day(ts) + "_DEV1.jsonl")
+
+class CachePruneDueTests(unittest.TestCase):
+    def test_due_every_100_writes(self):
+        self.assertTrue(_cache_prune_due(100))
+        self.assertTrue(_cache_prune_due(200))
+
+    def test_not_due_otherwise(self):
+        self.assertFalse(_cache_prune_due(0))
+        self.assertFalse(_cache_prune_due(1))
+        self.assertFalse(_cache_prune_due(99))
+        self.assertFalse(_cache_prune_due(101))
 
