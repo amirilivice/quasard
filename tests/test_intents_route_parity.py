@@ -58,3 +58,23 @@ def test_domain_objects_are_not_music_searches():
 def test_domain_words_as_song_queries_still_search():
     assert intents.match_music("включи песню пылесос") == ("search", "пылесос")
     assert intents.match_music("поставь песню сценарий") == ("search", "сценарий")
+
+def test_domain_objects_are_not_music_searches_round2():
+    for phrase in (
+        "запусти робота", "включи робота", "поставь робота на уборку",
+        "включи погромче", "включи фильм Дюна", "включи сериал Клиника",
+        "включи субтитры",
+    ):
+        assert intents.match_music(phrase) is None, phrase
+        assert intents.route(phrase) is None, phrase
+
+def test_domain_words_as_song_queries_still_search_round2():
+    assert intents.match_music("включи песню робот") == ("search", "робот")
+    assert intents.match_music("включи песню фильм") == ("search", "фильм")
+
+def test_film_rating_is_not_music_like():
+    assert intents.match_music("мне нравится фильм Дюна") is None
+
+def test_what_playing_variants():
+    for phrase in ("что за песня играет", "какой трек играет", "какая песня играет"):
+        assert intents.match_music(phrase) == ("what", ""), phrase
