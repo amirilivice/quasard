@@ -158,6 +158,22 @@ def main():
                     check("mobile screen Устройства", any("Состояние" in h for h in _heads), "heads=" + ",".join(_heads)[:80])
                 except Exception as e:
                     check("mobile screen Устройства", False, type(e).__name__)
+                try:
+                    page.get_by_role("button", name="Назад").click()
+                    page.wait_for_timeout(800)
+                    page.get_by_role("button", name="Ещё", exact=True).click()
+                    page.wait_for_timeout(800)
+                    _bg0 = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+                    page.get_by_role("button", name="Тёмная тема", exact=True).click()
+                    page.wait_for_timeout(800)
+                    _bg1 = page.evaluate("() => getComputedStyle(document.body).backgroundColor")
+                    check("mobile theme toggle", _bg0 != _bg1, _bg0 + " to " + _bg1)
+                    page.get_by_role("button", name="Справка", exact=True).click()
+                    page.wait_for_timeout(1200)
+                    _heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
+                    check("mobile screen Справка", any("Справка" in h for h in _heads), "heads=" + ",".join(_heads)[:80])
+                except Exception as e:
+                    check("mobile theme+help", False, type(e).__name__)
             browser.close()
         check("no page errors", not page_errors,
               "console_errors=" + str(len(console_errors)) + " (pre-login 401 expected)")
