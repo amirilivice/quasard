@@ -2,6 +2,7 @@
 import subprocess
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 import importlib.util
 import unittest
 
@@ -81,3 +82,49 @@ class DeployLivenessFresh(unittest.TestCase):
 
 def repr_path(path):
     return f"Path({str(path)!r})"
+
+
+class BridgeServingProbe(unittest.TestCase):
+    """Третий класс сбоя (PID жив, а ASGI не раздаёт /): bridge_serving() через патч urlopen."""
+
+    def setUp(self):
+        self.mod = _load()
+        import urllib.request
+        self._urlopen = urllib.request.urlopen
+        urllib.request.urlopen = lambda *a, **k: None
+
+    def tearDown(self):
+        import urllib.request
+        urllib.request.urlopen = self._urlopen
+
+    def _cm(self, status):
+        from unittest.mock import MagicMock
+        cm = MagicMock()
+        cm.__enter__.return_value = SimpleNamespace(status=status)
+        cm.__exit__.return_value = False
+        return cm
+
+    def test_bridge_serving_200_is_serving(self):
+        import urllib.request
+        from unittest.mock import patch
+        with patch("urllib.request.urlopen", return_value=self._cm(200)):
+            serving, detail = self.mod.bridge_serving()
+        self.assertTrue(serving)
+        self.assertEqual(detail, "HTTP 200")
+
+    def test_bridge_serving_non_200_is_not_serving(self):
+        import urllib.request
+        from unittest.mock import patch
+        with patch("urllib.request.urlopen", return_value=self._cm(503)):
+            serving, detail = self.mod.bridge_serving()
+        self.assertFalse(serving)
+        self.assertEqual(detail, "HTTP 503")
+
+    def test_bridge_serving_timeout_is_not_serving(self):
+        import urllib.request
+        from unittest.mock import patch
+        import urllib.error
+        with patch("urllib.request.urlopen", side_effect=urllib.error.URLError("timed out")):
+            serving, detail = self.mod.bridge_serving()
+        self.assertFalse(serving)
+        self.assertIn("URLError", detail)

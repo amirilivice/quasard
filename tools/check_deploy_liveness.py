@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 import time
+import urllib.request
+import urllib.error
 from pathlib import Path
 
 ROOT = Path("/opt/kolonka")
@@ -82,6 +84,24 @@ def git_porcelain(repo):
         return -1, []
 
 
+def bridge_serving(timeout: float = 3.0):
+    """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
+
+    PID службы может быть жив (STALE/DRIFT зелёные), а ASGI-обработчик лежать —
+    тогда / вернёт не-200/timeout. Это третий класс сбоя, не покрытый mtime/git.
+    Возвращает (serving: bool, detail: str).
+    """
+    url = "http://127.0.0.1:9080/"
+    try:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status == 200, f"HTTP {resp.status}"
+    except urllib.error.HTTPError as e:
+        return False, f"HTTP {e.code}"
+    except Exception as e:
+        return False, f"ERR {type(e).__name__}"
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--restart", action="store_true", help="рестартовать обнаруженные STALE-службы")
@@ -129,6 +149,13 @@ def main():
             verdict = "fresh" if all_fresh else "STALE(" + worst + ")"
         rows.append(f"{u:24} {state:8} enter={enter[:16]:16} script=(uvicorn module) "
                     f"mtime=bridge-files {verdict}")
+        # Третий класс: мост PID-жив, но панель не раздаёт / (обработчик упал).
+        serving, detail = bridge_serving()
+        if state == "active" and not serving:
+            rows.append(f"{u:24} {state:8} panel-serving=NO ({detail}) -> restart suggested")
+            stale.append(u)
+        elif state == "active":
+            rows.append(f"{u:24} {state:8} panel-serving=yes root=200")
 
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
