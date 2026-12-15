@@ -317,6 +317,45 @@ def main():
             except Exception:
                 pass
         try:
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "сколько будет 123 умножить на 456"}, timeout=45)
+            ans_m = body.get("answer") or ""
+            check("live arithmetic via chat", st == 200 and "56088" in ans_m,
+                  "status=" + str(st) + " ans=" + ans_m[:60])
+        except Exception as e:
+            check("live arithmetic via chat", False, type(e).__name__)
+        mem_before = set()
+        try:
+            mem_before = {r[0] for r in con.execute("SELECT id FROM memory").fetchall()}
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "запомни: r60probe любит чай"}, timeout=45)
+            ans_mem = body.get("answer") or ""
+            mem_created = {r[0] for r in con.execute("SELECT id FROM memory").fetchall()} - mem_before
+            check("live memory set via chat", st == 200 and len(mem_created) >= 1,
+                  "status=" + str(st) + " new_memory=" + str(len(mem_created)) + " ans=" + ans_mem[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "что ты помнишь про r60probe?"}, timeout=45)
+            ans_rec = body.get("answer") or ""
+            check("live memory recall read-back", st == 200 and "r60probe" in ans_rec.lower(),
+                  "status=" + str(st) + " ans=" + ans_rec[:80])
+            if mem_created:
+                marks = ",".join(str(int(i)) for i in mem_created)
+                with con:
+                    con.execute("DELETE FROM memory_vec WHERE id IN (" + marks + ")")
+                    con.execute("DELETE FROM memory WHERE id IN (" + marks + ")")
+            mem_final = {r[0] for r in con.execute("SELECT id FROM memory").fetchall()}
+            check("memory cleaned to snapshot", mem_final == mem_before)
+        except Exception as e:
+            check("live memory via chat", False, type(e).__name__)
+            try:
+                if mem_before:
+                    now_mem = {r[0] for r in con.execute("SELECT id FROM memory").fetchall()}
+                    extra = now_mem - mem_before
+                    if extra:
+                        marks = ",".join(str(int(i)) for i in extra)
+                        with con:
+                            con.execute("DELETE FROM memory_vec WHERE id IN (" + marks + ")")
+                            con.execute("DELETE FROM memory WHERE id IN (" + marks + ")")
+            except Exception:
+                pass
+        try:
             import asyncio
             from alice_server import command_plan
             from alice_server.config import load_config
