@@ -245,7 +245,7 @@ class Dialog:
             await tokens.aclose()
             if self.cfg.fallback_base_url and not fallback:
                 log.warning("Основная LLM недоступна (%s), резервная на 60 секунд", type(e).__name__)
-                self._primary_retry_at = time.monotonic() + 60
+                self._primary_retry_at = time.monotonic() + self.cfg.fallback_window_s
                 tokens = self._tokens(messages, fallback=True)
                 first = await asyncio.wait_for(anext(tokens, None), self.cfg.fallback_first_token_timeout)
             else:

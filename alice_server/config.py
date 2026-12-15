@@ -67,6 +67,7 @@ class LlmCfg:
     # в резерв (наблюдение 08.12: 10 ложных фолбэков при 7 с).
     first_token_timeout: float = 8.0
     fallback_first_token_timeout: float = 15.0
+    fallback_window_s: float = 60.0
     history_turns: int = 8
     history_ttl_s: int = 300
     # Доп. поля запроса (например, выключить «размышления» Qwen). Если сервер их не примет — уберутся сами.

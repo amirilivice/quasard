@@ -23,6 +23,7 @@ vad_threshold = 0.5
 max_utterance_ms = 10000
 no_speech_timeout_ms = 5000
 cloud_timeout_s = 10.0     # потолок на облачную транскрипцию; дальше — локальный резерв
+local_model = "v3_e2e_rnnt"
 
 [llm]
 # Любой OpenAI-совместимый API со стримингом. Groq (бесплатно): ключ на https://console.groq.com/keys
@@ -45,6 +46,12 @@ listen_after_question = true
 hold_response_ms = 400     # сколько ждать конца ответа LLM после готовности первой фразы
 extra_body = { reasoning_effort = "none" }  # без «размышлений» Qwen; сервер не принял — поле уберётся само
 # system_prompt = "..."
+plan_base_url = "http://127.0.0.1:19137/v1"
+plan_model = "qwen4-kolonka"
+plan_timeout_s = 20.0
+semantic_commands = true
+timeout_s = 60
+fallback_window_s = 60.0
 
 [tts]
 engine = "openai"          # openai (локальный Silero-сервис kolonka-tts) | f5 (клон голоса) | edge | gemini
@@ -52,6 +59,8 @@ base_url = "http://127.0.0.1:8778/v1"
 voice = "kseniya"          # динамик Silero: aidar, baya, kseniya, eugene, xenia
 # f5 (опция): f5_url = "http://127.0.0.1:8777/v1", f5_voice_id = "ref_voice_1" — метка эталона для кэша
 # edge (опция): voice = "ru-RU-SvetlanaNeural", rate = "+0%"
+cache = true
+rate = "+0%"
 
 [device]
 # Используются, если нет данных, импортированных из HAR (tools/import_har.py)
