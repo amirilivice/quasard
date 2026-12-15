@@ -44,3 +44,11 @@ class LotokTests(unittest.IsolatedAsyncioTestCase):
             {"action": {"id": "job", "phase": "completed", "confirmed": False}},
         ])
         self.assertIn("не подтвердил", await client.clean())
+
+    async def test_missing_serial_is_spoken_failure_not_keyerror(self):
+        client = lotok.Lotok()
+        client._request = AsyncMock(return_value={
+            "state": "ready", "actions": [{"id": "start_clean_up", "enabled": True}],
+        })
+        self.assertEqual(await client.clean(), "Не удалось связаться с лотком. Попробуй ещё раз.")
+

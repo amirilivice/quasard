@@ -125,7 +125,7 @@ class Music:
         cover = t.get("cover_path") or ""
         if cover and not cover.startswith("http"):
             cover = f"{BASE}/api/artwork/{cover}"
-        return TrackInfo(id=str(t["id"]), title=t.get("title") or "", artists=artists,
+        return TrackInfo(id=str(t.get("id") or ""), title=t.get("title") or "", artists=artists,
                          duration_ms=int((t.get("duration") or 0) * 1000),
                          cover=cover, album_id=str(t.get("album_id") or ""))
 
@@ -387,9 +387,11 @@ class Music:
         try:
             endpoint = "likes" if like else "dislikes"
             async with self._http() as c:
-                await c.post(f"/api/{endpoint}/track/{s.current.id}")
+                r = await c.post(f"/api/{endpoint}/track/{s.current.id}")
+                r.raise_for_status()
         except Exception as e:  # noqa: BLE001
             log.warning("оценка трека не удалась: %r", e)
+            return None
         return s.current
 
     async def track_started(self, device: str) -> None:

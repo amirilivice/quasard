@@ -323,3 +323,21 @@ class WantPlayE2ETests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class InspectTimeoutTests(unittest.IsolatedAsyncioTestCase):
+    async def test_inspect_episode_timeout_returns_unavailable_reply(self):
+        import asyncio as _asyncio
+        from types import SimpleNamespace
+
+        from alice_server.emby import Emby
+
+        emby = Emby.__new__(Emby)
+        emby.SEASON_EPISODES_BUDGET = 0.05
+
+        async def slow(command, availability_only=True):
+            await _asyncio.sleep(1)
+            return "never"
+
+        emby._search_episode = slow
+        reply = await emby.inspect_episode(SimpleNamespace(action="availability_question"))
+        self.assertIn("Не удалось проверить каталог Emby", reply)

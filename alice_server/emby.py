@@ -319,11 +319,9 @@ class Emby:
     async def inspect_episode(self, command: Command) -> str:
         """Проверка каталога без смены сессии, включения или нового выбора."""
         try:
-            if command.action in ("season_episodes", "find_readonly"):
-                async with asyncio.timeout(self.SEASON_EPISODES_BUDGET):
-                    return await self._search_episode(command, availability_only=True)
-            return await self._search_episode(command, availability_only=True)
-        except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError):
+            async with asyncio.timeout(self.SEASON_EPISODES_BUDGET):
+                return await self._search_episode(command, availability_only=True)
+        except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError, TimeoutError):
             return "Не удалось проверить каталог Emby. Это не значит, что серии нет."
 
     @staticmethod

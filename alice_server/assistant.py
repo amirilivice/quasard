@@ -1491,6 +1491,8 @@ class Assistant:
                 session = await self.svc.emby.session(wake=False)
             except RuntimeError as exc:
                 return Reply(str(exc))
+            except Exception:
+                return Reply("Не удалось связаться с телевизором. Попробуй ещё раз.")
             item = (session or {}).get("NowPlayingItem") or {}
             if item.get("Type") not in ("Episode", "Movie"):
                 return Reply("Сейчас на телевизоре не вижу играющего фильма или серии.")

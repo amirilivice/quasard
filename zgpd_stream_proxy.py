@@ -57,11 +57,11 @@ async def track(track_id: int, bitrate: int = 320):
     path = CACHE / f"{key}.mp3"
     async with _cache_locks.setdefault(key, asyncio.Lock()):
         if not path.exists():
-            token = await _media_token()
-            url = f"{API}/api/tracks/{track_id}/transcode?format=mp3&bitrate={bitrate}&token={token}"
             temporary = path.with_suffix(".part")
             try:
-                async with httpx.AsyncClient(timeout=120, follow_redirects=True) as client:
+                token = await _media_token()
+                url = f"{API}/api/tracks/{track_id}/transcode?format=mp3&bitrate={bitrate}&token={token}"
+                async with httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=30.0, write=10.0, pool=10.0), follow_redirects=True) as client:
                     async with client.stream("GET", url, headers=_headers()) as response:
                         if response.status_code >= 400:
                             raise HTTPException(response.status_code, "upstream refused")
@@ -71,6 +71,10 @@ async def track(track_id: int, bitrate: int = 320):
                 if not temporary.stat().st_size:
                     raise HTTPException(502, "empty upstream track")
                 temporary.replace(path)
+            except HTTPException:
+                raise
+            except httpx.HTTPError as e:
+                raise HTTPException(502, f"upstream error: {e}")
             finally:
                 temporary.unlink(missing_ok=True)
         path.touch()
@@ -91,7 +95,7 @@ async def track(track_id: int, bitrate: int = 320):
 async def radio(station_id: str):
     """Поток интернет-радио ЗГПД (без TLS для старого плеера станции)."""
     url = f"{API}/api/radio/stream/{station_id}"
-    client = httpx.AsyncClient(timeout=None, follow_redirects=True)
+    client = httpx.AsyncClient(timeout=httpx.Timeout(connect=10.0, read=None, write=10.0, pool=10.0), follow_redirects=True)
     try:
         req = client.build_request("GET", url, headers=_headers())
         resp = await client.send(req, stream=True)

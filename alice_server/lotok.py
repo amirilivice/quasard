@@ -75,5 +75,5 @@ class Lotok:
             return "Команда отправлена, но лоток пока не подтвердил запуск."
         except RuntimeError as exc:
             return str(exc)
-        except (OSError, ValueError, httpx.HTTPError):
+        except (OSError, ValueError, KeyError, TypeError, httpx.HTTPError):
             return "Не удалось связаться с лотком. Попробуй ещё раз."

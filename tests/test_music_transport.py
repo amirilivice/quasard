@@ -58,3 +58,32 @@ class MusicTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(intents.match_music(phrase), ("pause", ""))
         for phrase in ("продолжи", "продолжи музыку", "продолжай", "возобнови"):
             self.assertEqual(intents.match_music(phrase), ("resume", ""))
+
+class RateFailureTests(unittest.IsolatedAsyncioTestCase):
+    def test_info_missing_id_defaults_empty(self):
+        from alice_server.music_zgpd import Music
+
+        info = Music._info({"title": "x"})
+        self.assertEqual(info.id, "")
+
+    async def test_rate_failure_returns_none_not_current(self):
+        import contextlib
+        from types import SimpleNamespace
+
+        from alice_server.music_zgpd import Music
+
+        music = Music.__new__(Music)
+        current = Music._info({"id": 7, "title": "Семь", "artist_name": "A", "duration": 1})
+        music.sessions = {"speaker": SimpleNamespace(current=current)}
+
+        class DeadClient:
+            async def post(self, url):
+                raise RuntimeError("zgpd down")
+
+        @contextlib.asynccontextmanager
+        async def dead_http():
+            yield DeadClient()
+
+        music._http = dead_http
+        result = await music.rate("speaker", True)
+        self.assertIsNone(result)
