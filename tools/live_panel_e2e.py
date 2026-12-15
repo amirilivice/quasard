@@ -123,8 +123,14 @@ def main():
             st, body = call(opener, "POST", "/assistant/ask", {"text": "отмени все таймеры"}, timeout=45)
             ans_c = body.get("answer") or ""
             jobs_after_cancel = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
-            check("live timer cancel via chat", st == 200 and jobs_after_cancel == jobs_before,
-                  "status=" + str(st) + " ans=" + ans_c[:60])
+            statuses = []
+            for jid in jobs_created:
+                row = con.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
+                if row:
+                    statuses.append(row[0])
+            check("live timer cancel via chat",
+                  st == 200 and bool(statuses) and all(s == "cancelled" for s in statuses),
+                  "status=" + str(st) + " ans=" + ans_c[:60] + " statuses=" + ",".join(statuses))
             leftover = jobs_after_cancel - jobs_before
             if leftover:
                 marks = ",".join(str(int(i)) for i in leftover)
