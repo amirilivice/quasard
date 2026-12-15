@@ -68,7 +68,7 @@ class BackupTools(unittest.TestCase):
         self.assertNotIn("/devel/kolonka-validation-", script)
         def run(body):
             return subprocess.run(["bash"], input=body, text=True, capture_output=True,
-                                  env={"HOME": str(self.root), "PATH": "/usr/bin:/bin"})
+                                  env={"HOME": str(self.root), "PATH": "/usr/bin:/bin", "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@t"})
         # rsync mock failure (23): sync stays not-OK and HEAD is untouched.
         failed = run("rsync() { return 23; }\n" + script)
         self.assertNotEqual(failed.returncode, 0)
