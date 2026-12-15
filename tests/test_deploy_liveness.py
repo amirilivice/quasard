@@ -1,6 +1,7 @@
 """Только фиктивные git-репозитории в tmpfs и чистую логику fresh(). Не трогает /opt и systemd."""
 import subprocess
 import sqlite3
+import json
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -338,6 +339,30 @@ class UnitMirrorDriftTests(unittest.TestCase):
         (self.etc / "kolonka-z.service").write_text("At=1\n")
         drift = self.mod.unit_mirror_drift(self.root, self.etc)
         self.assertTrue(any("kolonka-z.service" in d for d in drift))
+
+
+class ApkDriftTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        (self.root / "downloads" / "archive").mkdir(parents=True)
+        (self.root / "downloads" / "version.json").write_text(json.dumps({"version_name": "3.46"}))
+
+    def test_identical_apk_passes(self):
+        (self.root / "downloads" / "archive" / "kolonka-3.46.apk").write_bytes(b"apk-bytes")
+        (self.root / "downloads" / "kolonka-panel.apk").write_bytes(b"apk-bytes")
+        self.assertEqual(self.mod.apk_drift(self.root), "")
+
+    def test_differing_apk_detected(self):
+        (self.root / "downloads" / "archive" / "kolonka-3.46.apk").write_bytes(b"apk-bytes")
+        (self.root / "downloads" / "kolonka-panel.apk").write_bytes(b"other-bytes")
+        self.assertIn("!=", self.mod.apk_drift(self.root))
+
+    def test_missing_archive_detected(self):
+        (self.root / "downloads" / "kolonka-panel.apk").write_bytes(b"apk-bytes")
+        self.assertIn("missing", self.mod.apk_drift(self.root))
 
 
 class ParseUnitsProbe(unittest.TestCase):

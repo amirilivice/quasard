@@ -6,6 +6,7 @@
   1) STALE — файл службы на диске новее её работающего процесса;
   2) DRIFT — рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
   3) UNIT_DRIFT — зеркало tools/units расходится с юнитами в /etc/systemd/system;
+  4) APK_DRIFT — развёрнутый APK не равен архивному по version.json;
      т.е. развёрнутый код расходится с историей репо.
 
 Использование:
@@ -75,6 +76,28 @@ def unit_mirror_drift(root, etc_path):
         if not (mirror / p.name).exists():
             drift.append(p.name + " (not mirrored)")
     return drift
+
+
+def apk_drift(root):
+    """Расхождение развёрнутого APK с архивным релизом по version.json, '' если совпадают."""
+    base = Path(root) / "downloads"
+    try:
+        version = json.loads((base / "version.json").read_text(encoding="utf-8")).get("version_name", "")
+    except Exception:
+        return "version.json unreadable"
+    archive = base / "archive" / f"kolonka-{version}.apk"
+    deployed = base / "kolonka-panel.apk"
+    if not archive.is_file():
+        return "archive missing: " + archive.name
+    if not deployed.is_file():
+        return "deployed missing: " + deployed.name
+
+    def _sha(p):
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    if _sha(deployed) != _sha(archive):
+        return deployed.name + " != archive/" + archive.name
+    return ""
 
 
 def inventories_diverge(prod_paths, valid_paths):
@@ -467,6 +490,8 @@ def main():
     rows.append("backup: zfs-latest=" + (format(backup_age_h, ".1f") + "h" if backup_age_h is not None else "unknown") + " (limit " + str(int(BACKUP_LIMIT_HOURS)) + "h)")
     unit_drift = unit_mirror_drift(ROOT, "/etc/systemd/system")
     rows.append("units: mirror=" + ("ok" if not unit_drift else "DRIFT " + ",".join(unit_drift[:4])))
+    apk_detail = apk_drift(ROOT)
+    rows.append("apk: " + ("ok" if not apk_detail else "DRIFT " + apk_detail))
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -527,6 +552,9 @@ def main():
         print("\nUNIT_DRIFT: зеркало tools/units разошлось с установленными юнитами /etc/systemd/system:")
         for item in unit_drift[:8]:
             print(f"  {item}")
+        return 1
+    if apk_detail:
+        print("\nAPK_DRIFT: развёрнутый APK расходится с архивным релизом: " + apk_detail)
         return 1
     if drift_count:
         print("\nDRIFT: рабочее дерево /opt/kolonka грязное — развёрнутый код расходится с git:")
