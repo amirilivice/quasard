@@ -308,13 +308,13 @@ def newest_snapshot_age_hours(now_ts=None):
 
 
 def bridge_serving(timeout: float = 3.0):
-    """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
+    """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/_status -> 200).
 
     PID службы может быть жив (STALE/DRIFT зелёные), а ASGI-обработчик лежать —
     тогда / вернёт не-200/timeout. Это третий класс сбоя, не покрытый mtime/git.
     Возвращает (serving: bool, detail: str).
     """
-    url = "http://127.0.0.1:9080/"
+    url = "http://127.0.0.1:9080/_status"
     try:
         req = urllib.request.Request(url, method="GET")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -419,7 +419,7 @@ def main():
             rows.append(f"{u:24} {state:8} panel-serving=NO ({detail}) -> restart suggested")
             stale.append(u)
         elif state == "active":
-            rows.append(f"{u:24} {state:8} panel-serving=yes root=200")
+            rows.append(f"{u:24} {state:8} panel-serving=yes status=200")
         # Четвёртый класс: /assistant/ask отвечает на routed-вопрос без сессии (обход auth).
         ask_ok, ask_detail = panel_ask_auth()
         if state == "active" and not ask_ok:

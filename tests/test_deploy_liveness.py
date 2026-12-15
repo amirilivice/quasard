@@ -359,6 +359,20 @@ class BridgeServingProbe(unittest.TestCase):
         self.assertIn("URLError", detail)
 
 
+    def test_bridge_serving_probes_status_endpoint_not_root(self):
+        from unittest.mock import patch
+        seen = {}
+
+        def fake(req, timeout=None):
+            seen["url"] = req.full_url
+            return self._cm(200)
+
+        with patch("urllib.request.urlopen", side_effect=fake):
+            serving, detail = self.mod.bridge_serving()
+        self.assertTrue(serving)
+        self.assertTrue(seen.get("url", "").endswith("/_status"), seen.get("url"))
+
+
 class PanelAskAuthProbe(unittest.TestCase):
     """4-й класс: /assistant/ask не должен отвечать на routed-вопрос без сессии (200 = обход auth)."""
 
