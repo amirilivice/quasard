@@ -253,6 +253,47 @@ class UnpushedLogic(unittest.TestCase):
         self.assertFalse(self.mod.unpushed_over(None))
 
 
+class BackupFreshnessLogic(unittest.TestCase):
+    """Свежесть nightly ZFS-снапшота: возраст из имени каталога снимка."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def test_stale_over_limit_flagged(self):
+        self.assertTrue(self.mod.backup_stale(49.0))
+
+    def test_boundary_not_stale_and_unknown_silent(self):
+        self.assertFalse(self.mod.backup_stale(48.0))
+        self.assertFalse(self.mod.backup_stale(3.0))
+        self.assertFalse(self.mod.backup_stale(None))
+
+    def test_parse_snapshot_ts_valid(self):
+        ts = self.mod.parse_snapshot_ts("projects-daily-20261215T022806Z-1631629")
+        import datetime as _dt
+        expect = _dt.datetime(2026, 12, 15, 2, 28, 6, tzinfo=_dt.timezone.utc).timestamp()
+        self.assertEqual(ts, expect)
+
+    def test_parse_snapshot_ts_garbage(self):
+        self.assertIsNone(self.mod.parse_snapshot_ts("projects-daily-garbage"))
+        self.assertIsNone(self.mod.parse_snapshot_ts("other-20261215T022806Z"))
+
+    def test_newest_age_from_tmp_snapshot_dir(self):
+        import datetime as _dt
+        tmp = Path(tempfile.mkdtemp(prefix="ksnap-"))
+        (tmp / "projects-daily-20261214T022806Z-old").mkdir()
+        (tmp / "projects-daily-20261215T022806Z-new").mkdir()
+        (tmp / "onedrive-daily-20261215T233003Z-x").mkdir()
+        orig = self.mod.SNAPSHOT_DIR
+        self.mod.SNAPSHOT_DIR = tmp
+        try:
+            now = _dt.datetime(2026, 12, 15, 12, 0, 0, tzinfo=_dt.timezone.utc).timestamp()
+            age = self.mod.newest_snapshot_age_hours(now_ts=now)
+        finally:
+            self.mod.SNAPSHOT_DIR = orig
+        self.assertIsNotNone(age)
+        self.assertTrue(9.0 < age < 10.0, age)
+
+
 class ParseUnitsProbe(unittest.TestCase):
     def setUp(self):
         self.mod = _load()

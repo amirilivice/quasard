@@ -32,6 +32,9 @@ ROOT = Path("/opt/kolonka")
 # о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.
 VALIDATION_PATH = Path("/devel/kolonka-validation-20261207")
 DB_PATH = ROOT / "data" / "assistant.sqlite3"
+SNAPSHOT_DIR = Path("/srv/backups/.zfs/snapshot")
+SNAPSHOT_PREFIX = "projects-daily-"
+BACKUP_LIMIT_HOURS = 48.0
 FORK_REF = "fork/improve/hygiene-20261214"
 LE_KOLONKA_CERT = Path("/etc/letsencrypt/live/kolonka.ssh24.ru/fullchain.pem")
 CERT_LIMIT_DAYS = 30
@@ -276,6 +279,34 @@ def unpushed_count():
         return None
 
 
+def backup_stale(age_hours, limit=BACKUP_LIMIT_HOURS):
+    """Чистый порог: возраст новейшего снапшота строго выше лимита - алерт."""
+    return age_hours is not None and age_hours > limit
+
+
+def parse_snapshot_ts(name):
+    """projects-daily-20261215T022806Z-<суффикс> -> epoch или None."""
+    try:
+        core = str(name)[len(SNAPSHOT_PREFIX):].split("-", 1)[0]
+        dt = datetime.datetime.strptime(core, "%Y%m%dT%H%M%SZ").replace(tzinfo=datetime.timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def newest_snapshot_age_hours(now_ts=None):
+    """Возраст новейшего projects-daily снапшота в часах; None если не найден."""
+    try:
+        names = [p.name for p in SNAPSHOT_DIR.iterdir() if p.name.startswith(SNAPSHOT_PREFIX)]
+    except Exception:
+        return None
+    stamps = [t for t in (parse_snapshot_ts(n) for n in names) if t is not None]
+    if not stamps:
+        return None
+    now = time.time() if now_ts is None else now_ts
+    return (now - max(stamps)) / 3600.0
+
+
 def bridge_serving(timeout: float = 3.0):
     """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
 
@@ -405,6 +436,8 @@ def main():
     rows.append("cert: kolonka.ssh24.ru " + (str(cert_days) + "d" if cert_days is not None else "unknown") + " (limit " + str(CERT_LIMIT_DAYS) + "d)")
     unpushed_n = unpushed_count()
     rows.append("git: unpushed=" + (str(unpushed_n) if unpushed_n is not None else "unknown"))
+    backup_age_h = newest_snapshot_age_hours()
+    rows.append("backup: zfs-latest=" + (format(backup_age_h, ".1f") + "h" if backup_age_h is not None else "unknown") + " (limit " + str(int(BACKUP_LIMIT_HOURS)) + "h)")
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -452,6 +485,9 @@ def main():
         return 1
     if unpushed_over(unpushed_n):
         print("\nUNPUSHED: локальных коммитов нет на форке (" + str(unpushed_n) + "): git push fork HEAD:improve/hygiene-20261214")
+        return 1
+    if backup_stale(backup_age_h):
+        print("\nBACKUP_STALE: последний nightly ZFS-снапшот старше " + str(int(BACKUP_LIMIT_HOURS)) + "ч (возраст " + format(backup_age_h, ".1f") + "ч): проверь автосниматель и пул backups")
         return 1
     if over:
         print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "%:")
