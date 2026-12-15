@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import asyncio
 import hashlib
 import hmac
 import json
@@ -613,36 +614,44 @@ def router(assistant):
         result = {"services": await _services(), "errors": await _recent_errors(),
                    "llm_fallback": bool(getattr(getattr(svc, "dialog", None), "_primary_retry_at", 0) > time.monotonic()),
                    "connections": sum(len(v) for v in getattr(svc, "connections", {}).values()) if svc else 0}
-        if getattr(svc, "vacuum", None) is not None:
-            vacuum_state = "offline"
+        async def _vacuum_probe():
             try:
                 async with httpx.AsyncClient(timeout=2.5) as c:
                     data = (await c.get(svc.vacuum.base_url + "/status")).json()
-                vacuum_state = {"state": str(data.get("state", ""))[:40], "battery": data.get("battery")}
+                return {"state": str(data.get("state", ""))[:40], "battery": data.get("battery")}
             except Exception:  # noqa: BLE001
-                pass
-            result["vacuum"] = vacuum_state
-        if getattr(svc, "lotok", None) is not None:
-            lotok_state = "offline"
+                return "offline"
+
+        async def _lotok_probe():
             try:
-                lotok_state = str((await svc.lotok._request("GET", "/device")).get("state", ""))[:40]
+                return str((await svc.lotok._request("GET", "/device")).get("state", ""))[:40]
             except Exception:  # noqa: BLE001
-                pass
-            result["lotok"] = lotok_state
-        if getattr(svc, "emby", None) is not None:
-            emby_ok = False
+                return "offline"
+
+        async def _emby_probe():
             try:
                 await svc.emby._request("GET", "/System/Info")
-                emby_ok = True
+                return True
             except Exception:  # noqa: BLE001
-                pass
-            result["emby"] = emby_ok
-            tv_state = "неизвестно"
+                return False
+
+        async def _tv_probe():
             try:
-                tv_state = str(await svc.emby.tv.power_state() or "ожидание")[:40]
+                return str(await svc.emby.tv.power_state() or "ожидание")[:40]
             except Exception:  # noqa: BLE001
-                pass
-            result["tv"] = tv_state
+                return "неизвестно"
+
+        probes = {}
+        if getattr(svc, "vacuum", None) is not None:
+            probes["vacuum"] = _vacuum_probe()
+        if getattr(svc, "lotok", None) is not None:
+            probes["lotok"] = _lotok_probe()
+        if getattr(svc, "emby", None) is not None:
+            probes["emby"] = _emby_probe()
+            probes["tv"] = _tv_probe()
+        if probes:
+            for key, value in zip(probes, await asyncio.gather(*probes.values())):
+                result[key] = value
         return result
 
     @api.post("/item")

@@ -405,6 +405,46 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         row = self.a.store.db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
         self.assertEqual(row[0], "active")
 
+    async def test_diag_probes_run_in_parallel(self):
+        import asyncio as _asyncio
+
+        await self.pair()
+        svc = self.a.svc
+
+        class _Resp:
+            def json(self):
+                return {"state": "charging", "battery": 100}
+
+        class _SlowClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def get(self, url):
+                await _asyncio.sleep(0.3)
+                return _Resp()
+
+        async def _sleepy(*a, **kw):
+            await _asyncio.sleep(0.3)
+            return {"state": "ready"}
+
+        svc.vacuum = SimpleNamespace(base_url="http://vacuum.test")
+        svc.lotok = SimpleNamespace(_request=_sleepy)
+        svc.emby = SimpleNamespace(_request=_sleepy,
+                                 tv=SimpleNamespace(power_state=_sleepy))
+        with patch.object(assistant_panel.httpx, "AsyncClient", _SlowClient):
+            t0 = time.time()
+            data = await self.client.get("/assistant/diag")
+            elapsed = time.time() - t0
+        self.assertEqual(data.status_code, 200)
+        self.assertLess(elapsed, 0.8)
+        self.assertEqual(data.json()["vacuum"], {"state": "charging", "battery": 100})
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")
