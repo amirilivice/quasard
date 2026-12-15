@@ -1077,8 +1077,12 @@ def router(assistant):
                 answer = " ".join(collected).strip()
                 if answer:
                     assistant.store.set_setting(device, "last_domain", "conversation")
-            except Exception:
+            except (TimeoutError, httpx.HTTPError) as exc:
                 # Молчащая модель не должна становиться 500-й на панели: мягкий ответ и журнал.
+                log.warning("Диалог панели не ответил (%s), деградированный ответ", type(exc).__name__)
+                answer = "Модель сейчас молчит. Скажи ещё раз через минуту — я рядом."
+                degraded = True
+            except Exception:
                 log.exception("Диалог панели не ответил")
                 answer = "Модель сейчас молчит. Скажи ещё раз через минуту — я рядом."
                 degraded = True

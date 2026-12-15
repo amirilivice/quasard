@@ -467,6 +467,23 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.a.store.setting(self.device(), "last_domain", ""), "music")
 
+    async def test_ask_stream_timeout_is_quiet_degraded_not_traceback(self):
+        import httpx as _httpx
+
+        await self.pair()
+
+        async def fake_stream(device, text, speaker=None):
+            raise _httpx.ConnectTimeout("stall")
+            yield  # pragma: no cover
+
+        self.a.svc.dialog = SimpleNamespace(stream=fake_stream)
+        with self.assertLogs("alice_server.assistant_panel", level="WARNING") as logs:
+            r = await self.client.post("/assistant/ask", json={"text": "расскажи про космос"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("молчит", r.json()["answer"])
+        self.assertTrue(any("не ответил (ConnectTimeout)" in line for line in logs.output))
+        self.assertFalse(any(line.startswith("ERROR") for line in logs.output))
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")
