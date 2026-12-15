@@ -158,6 +158,22 @@ class ValidationContentMath(unittest.TestCase):
         self.assertFalse(div)
 
 
+class DiskOverLogic(unittest.TestCase):
+    """Чистый порог диска: строго выше limit - давление, граница - нет."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def test_over_threshold_flagged(self):
+        self.assertEqual(self.mod.disk_over({"/opt/kolonka": 95.0, "/srv/backups": 10.0}), ["/opt/kolonka"])
+
+    def test_boundary_not_over(self):
+        self.assertEqual(self.mod.disk_over({"/opt/kolonka": 90.0}), [])
+
+    def test_empty_no_over(self):
+        self.assertEqual(self.mod.disk_over({}), [])
+
+
 class ParseUnitsProbe(unittest.TestCase):
     def setUp(self):
         self.mod = _load()

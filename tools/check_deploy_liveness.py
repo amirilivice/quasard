@@ -13,6 +13,7 @@
 """
 import argparse
 import hashlib
+import shutil
 import json
 import re
 import subprocess
@@ -27,6 +28,8 @@ ROOT = Path("/opt/kolonka")
 # Риск №1 из заметок: на добавленных в /opt файлах (tests/tools/...) копия «не знает»
 # о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.
 VALIDATION_PATH = Path("/devel/kolonka-validation-20261207")
+DISK_PATHS = ["/opt/kolonka", "/srv/backups"]
+DISK_LIMIT_PCT = 90.0
 # Службы-«oneshot по дизайну» (пока не работают — это штатно, не DOWN).
 SERVICE_DOWN_EXCLUDE = {"kolonka-liveness.service"}
 # Модули, правка которых ТРЕБУЕТ рестарта bridge (импортируются при старте uvicorn):
@@ -195,6 +198,23 @@ def validation_content_diverged():
     return content_drift(ROOT, VALIDATION_PATH, paths)
 
 
+def disk_over(pcts, limit=DISK_LIMIT_PCT):
+    """Чистый порог: пути с заполнением строго выше limit."""
+    return sorted(p for p, pct in pcts.items() if pct > limit)
+
+
+def disk_pressures():
+    """Заполнение (pct) DISK_PATHS и превысившие порог. Read-only, дешево."""
+    pcts = {}
+    for p in DISK_PATHS:
+        try:
+            u = shutil.disk_usage(p)
+            pcts[p] = (100.0 * u.used / u.total) if u.total else 0.0
+        except Exception:
+            continue
+    return disk_over(pcts), pcts
+
+
 def bridge_serving(timeout: float = 3.0):
     """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
 
@@ -316,6 +336,8 @@ def main():
         elif state == "active":
             rows.append(f"{u:24} {state:8} panel-ask=auth-ok ({ask_detail})")
 
+    over, pcts = disk_pressures()
+    rows.append("disk: " + " ".join(p + "=" + format(pcts.get(p, 0.0), ".1f") + "%" for p in DISK_PATHS) + " (limit " + str(DISK_LIMIT_PCT) + "%)")
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -352,6 +374,11 @@ def main():
         print("\nVALIDATION_CONTENT_DRIFT: содержимое mirrorable-файлов /opt/kolonka расходится с валид-копией (инвентарь совпадает, байты - нет; нужен tools/sync_validation.sh):")
         for item in csample:
             print(f"  {item}")
+        return 1
+    if over:
+        print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "%:")
+        for p in over:
+            print("  " + p + ": " + format(pcts[p], ".1f") + "%")
         return 1
     if drift_count:
         print("\nDRIFT: рабочее дерево /opt/kolonka грязное — развёрнутый код расходится с git:")
