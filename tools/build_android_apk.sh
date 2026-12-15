@@ -2,7 +2,7 @@
 # Воспроизводимая сборка APK «Панель колонки» из полного стендового дерева.
 #
 # Полные исходники приложения живут не в репозитории, а в стендовом дереве
-# (по умолчанию /devel/tmp/r98-12-nav/android, переопределяется ANDROID_TREE);
+# (по умолчанию /devel/tmp/kolonka-home-Z2b6h6qm/integrated/fixed/android, переопределяется ANDROID_TREE);
 # в репозитории трекается только генерируемый HelpContent.java - он здесь
 # синхронизируется в дерево перед компиляцией (источник правды - panel_app.js
 # через tools/gen_android_help.py).
@@ -16,7 +16,7 @@
 set -euo pipefail
 
 REPO="${REPO:-/opt/kolonka}"
-TREE="${ANDROID_TREE:-/devel/tmp/r98-12-nav/android}"
+TREE="${ANDROID_TREE:-/devel/tmp/kolonka-home-Z2b6h6qm/integrated/fixed/android}"
 SDK="${ANDROID_SDK:-/opt/android-sdk}"
 BT="$SDK/build-tools/36.0.0"
 PLAT="$SDK/platforms/android-34/android.jar"
