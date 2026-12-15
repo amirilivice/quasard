@@ -587,6 +587,9 @@ def prefer_search(assistant, device, text: str) -> bool:
 
 def topic_reply(text: str) -> bool:
     """Only an otherwise unhandled topic may complete the one-shot voice prompt."""
+    bare = re.sub(r"\s+", " ", text.strip().lower().replace("ё", "е")).removesuffix(" пожалуйста")
+    if bare in ("еще", "дальше", "назад", "пауза", "продолжи"):
+        return False
     return bool(text.strip() and not _search_plan(text)[0] and not _FORBID_WEB.search(text)
                 and not _LOCAL_LEAD.match(text) and not re.search(
                     r"\b(?:нет|да|не|отмена|отмени|передумал\w*|ничего|хватит|стоп|забудь|"
