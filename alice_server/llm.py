@@ -84,7 +84,7 @@ class Dialog:
         self.tz = tz
         self._history: dict[str, list[dict]] = {}
         self._last: dict[str, float] = {}
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout_s, connect=10))
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout_s, connect=30))
         self._extra_ok = True  # сервер принимает доп. поля (reasoning и т.п.)
         self._prompt_mtime: float | None = None
         self._prompt_text = ""
