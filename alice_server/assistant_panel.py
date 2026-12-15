@@ -1012,7 +1012,14 @@ def router(assistant):
         if _music_now and _music_now[0] == "resume" and (_ctx_now.get("pending") == "timer_choice" or _ctx_now.get("schedule_focus")
                 or assistant.store.setting(device, "last_domain", "") == "conversation"):
             _resume_reply = await assistant.handle(device, text, dialog=device)
-        if _resume_reply is not None:
+        _domain_reply = None
+        if _music_now and _music_now[0] in ("search", "pause") and ("таймер" in text.lower() or re.search(r"\b(фильм|сериал)\w*\b", text.lower())):
+            _domain_reply = await assistant.handle(device, text, dialog=device)
+        if _domain_reply is not None:
+            reply = _domain_reply
+            web = False
+            can_plan = False
+        elif _resume_reply is not None:
             reply = _resume_reply
             web = False
             can_plan = False

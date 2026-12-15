@@ -379,3 +379,24 @@ class ActiveForLogTests(unittest.TestCase):
             emby.account = bad
             with self.assertLogs(level="WARNING"):
                 self.assertFalse(emby.active_for("speaker"))
+
+class EmbyMatchGuardTests(unittest.TestCase):
+    def test_song_about_film_is_not_video_find(self):
+        self.assertIsNone(match("найди песню про фильм Дюна"))
+
+    def test_series_word_stripped_in_generic_play(self):
+        cmd = match("включи серию Клиника", active=True)
+        self.assertIsNotNone(cmd)
+        self.assertEqual((cmd.action, cmd.title, cmd.kind), ("play", "клиника", "Series"))
+
+    def test_domain_objects_not_generic_play(self):
+        for text in ("запусти сценарий кино", "включи лоток", "включи погромче Земфира"):
+            self.assertIsNone(match(text, active=True), text)
+
+    def test_composite_with_music_falls_through_to_plan(self):
+        self.assertIsNone(match("включи телевизор и музыку"))
+        self.assertIsNone(match("включи фильм Дюна и музыку"))
+
+    def test_what_now_playing_forms(self):
+        self.assertEqual(match("что играет сейчас", active=True).action, "what")
+        self.assertEqual(match("какой фильм сейчас играет", active=True).action, "what")

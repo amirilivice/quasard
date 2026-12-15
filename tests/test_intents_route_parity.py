@@ -105,3 +105,8 @@ def test_modifier_prefixed_domain_objects_fall_through():
         "поставь мне напоминание на завтра",
     ):
         assert intents.match_music(phrase) is None, phrase
+
+def test_what_and_pause_object_forms():
+    assert intents.match_music("что играет сейчас") == ("what", "")
+    assert intents.match_music("поставь на паузу музыку") == ("pause", "")
+    assert intents.match_music("что играет дальше") != ("what", "")

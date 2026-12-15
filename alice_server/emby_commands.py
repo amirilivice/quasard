@@ -172,6 +172,8 @@ def match(text: str, active: bool = False) -> Command | None:
         return Command("on")
     if re.fullmatch(r"выключи (?:телевизор|тв|телик)", n):
         return Command("off")
+    if re.search(r"\sи\s+(?:музык\w*|свет\w*|таймер\w*|радио|волн\w*|пылесос\w*|лоток|сценари\w*)", n):
+        return None
     if not re.search(r'[«»"“”]', text) and (video := current_video(n)):
         if video.action in ("pause", "resume", "stop", "start", "middle", "seek") and re.search(
                 r"\?|…|\.{2,}|[-−–]\s*\d|\d\s*[-−–]\s*\d", text):
@@ -239,7 +241,7 @@ def match(text: str, active: bool = False) -> Command | None:
     # Поиск без запуска: только при явном Эмби/ТВ-слове или слове «фильм/сериал»,
     # чтобы не перехватывать «найди заметку ...» и «найди песню ...».
     fm = re.fullmatch(r"(?:найди|поищи|покажи|ищи)\s+(?:в\s+(?:эмби|эмбы|емби|emby)\s+)?(.+)", n)
-    if fm and (explicit or re.match(r"(?:про\s+)?(?:фильм|сериал)\w*", fm.group(1))):
+    if fm and (explicit or re.match(r"(?:про\s+)?(?:фильм|сериал)\w*", fm.group(1))) and not re.search(r"\bпесн\w*|\bтрек\w*|саундтрек\w*", fm.group(1)):
         rest = " ".join(re.sub(context, " ", fm.group(1)).split())
         rest = re.sub(r"^просто\s+", "", rest)
         rest = re.sub(r"[,\s]+(?:не включай|не запускай|не воспроизводь|чтобы не включала|чтоб не включала|"
@@ -274,7 +276,7 @@ def match(text: str, active: bool = False) -> Command | None:
         "stop": ("стоп", "выключи", "останови просмотр", "останови воспроизведение", "закончи просмотр", "закрой", "выключи воспроизведение"),
         "next": ("следующая серия", "следующую серию", "включи следующую серию", "следующий", "дальше"),
         "prev": ("предыдущая серия", "предыдущую серию", "включи предыдущую серию", "предыдущий"),
-        "what": ("что идет", "что играет", "что сейчас идет", "что сейчас играет", "что я смотрю"),
+        "what": ("что идет", "что играет", "что играет сейчас", "что сейчас идет", "что сейчас играет", "какой сейчас играет", "что я смотрю"),
         "remaining": ("сколько осталось", "сколько осталось до конца", "сколько до конца"),
         "start": ("сначала", "начни сначала", "включи сначала", "с самого начала"),
         "mute": ("выключи звук", "без звука"), "unmute": ("включи звук", "верни звук"),
@@ -357,8 +359,12 @@ def match(text: str, active: bool = False) -> Command | None:
     if stream:
         return Command("subtitle_index", value=int(stream[1]))
     title = re.fullmatch(r"(?:включи|поставь|запусти) (.+)", n)
-    if active and title and not re.search(r"\b(?:музык\w*|музычку|песн\w*|трек\w*|альбом\w*|плейлист\w*|группу|исполнителя|волну|радио|свет|блютуз|bluetooth|пылесос\w*|будильник|таймер)\b", title[1]):
-        return Command("play", normal(title[1]), "Movie,Series")
+    if active and title and not re.search(r"\b(?:музык\w*|музычку|песн\w*|трек\w*|альбом\w*|плейлист\w*|группу|исполнителя|волну|радио|свет|блютуз|bluetooth|пылесос\w*|робот\w*|будильник|таймер|сценари\w*|лоток|напоминани\w*|погромче|потише)\b", title[1]):
+        _t, _kind = title[1], "Movie,Series"
+        _sm = re.match(r"сери[юия]\s+(.+)", _t)
+        if _sm:
+            _t, _kind = _sm[1], "Series"
+        return Command("play", normal(_t), _kind)
     if explicit and re.match(r"(?:включи|выключи|перемотай|останови|продолжи|поставь|выбери)\b", n):
         return Command("clarify")
     return None
