@@ -356,6 +356,22 @@ def main():
             except Exception:
                 pass
         try:
+            st, data0 = call(opener, "GET", "/assistant/data")
+            orig_scen = data0.get("custom_scenarios") or []
+            st, body = call(opener, "POST", "/assistant/settings",
+                            {"custom_scenarios": orig_scen + [{"label": "r61probe", "actions": ["tv_on"]}]})
+            st2, data1 = call(opener, "GET", "/assistant/data")
+            now_scen = data1.get("custom_scenarios") or []
+            check("live scenario create via settings",
+                  st == 200 and st2 == 200 and any(x.get("label") == "r61probe" for x in now_scen if isinstance(x, dict)),
+                  "status=" + str(st) + "/" + str(st2) + " count=" + str(len(now_scen)))
+            call(opener, "POST", "/assistant/settings", {"custom_scenarios": orig_scen})
+            st3, data2 = call(opener, "GET", "/assistant/data")
+            rest_scen = data2.get("custom_scenarios") or []
+            check("live scenario restored to snapshot", rest_scen == orig_scen)
+        except Exception as e:
+            check("live scenario via settings", False, type(e).__name__)
+        try:
             import asyncio
             from alice_server import command_plan
             from alice_server.config import load_config
