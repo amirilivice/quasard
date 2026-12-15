@@ -36,6 +36,14 @@ class TimerControls(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.protected_jobs(), self.protected)
         await self.fx.asyncTearDown()
 
+    async def test_bare_continue_answers_resume_confirmation(self):
+        await self.say("поставь все таймеры на паузу")
+        confirm = await self.say("продолжу все таймеры")
+        self.assertIn("Возобновить все таймеры на паузе?", confirm)
+        await self.say("продолжи")
+        self.assertEqual(self.job(self.eggs)["status"], "active")
+        self.assertEqual(self.job(self.tea)["status"], "active")
+
     async def test_list_order_count_and_short_command(self):
         before = self.fx.jobs()
         self.assertIn("два таймера", await self.say("Сколько у меня таймеров?"))
@@ -265,3 +273,4 @@ class TimerPanel(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Какой таймер", await ask("Отмени таймер"))
         await ask("Второй")
         self.assertEqual([j["label"] for j in fx.a.store.jobs(fx.device())], ["чай"])
+

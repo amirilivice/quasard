@@ -998,7 +998,15 @@ def router(assistant):
         _media_reply = None
         if _ctx_now.get("pending") in ("media_choice", "emby_episode") and voice_intent.media_cancel(text):
             _media_reply = await assistant.handle(device, text, dialog=device)
-        if _media_reply is not None:
+        _resume_reply = None
+        _music_now = intents.match_music(text)
+        if _music_now and _music_now[0] == "resume" and (_ctx_now.get("pending") == "timer_choice" or _ctx_now.get("schedule_focus")):
+            _resume_reply = await assistant.handle(device, text, dialog=device)
+        if _resume_reply is not None:
+            reply = _resume_reply
+            web = False
+            can_plan = False
+        elif _media_reply is not None:
             reply = _media_reply
             web = False
             can_plan = False

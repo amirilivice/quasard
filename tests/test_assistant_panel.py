@@ -392,6 +392,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(fresh.db.execute("SELECT token FROM outbox WHERE token='oldtok'").fetchone())
         self.assertIsNotNone(fresh.db.execute("SELECT token FROM outbox WHERE token='guardtok'").fetchone())
 
+    async def test_ask_resume_delegates_to_handle_for_panel_timer_context(self):
+        await self.pair()
+        jid = self.a.store.add_job(self.device(), "timer", "Чай", time.time() + 600, {})
+        r = await self.client.post("/assistant/ask", json={"text": "поставь все таймеры на паузу"})
+        self.assertEqual(r.status_code, 200)
+        r = await self.client.post("/assistant/ask", json={"text": "продолжу все таймеры"})
+        self.assertIn("Возобновить все таймеры на паузе?", r.json()["answer"])
+        r = await self.client.post("/assistant/ask", json={"text": "продолжи"})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("Музыкальная команда", r.json()["answer"])
+        row = self.a.store.db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
+        self.assertEqual(row[0], "active")
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")

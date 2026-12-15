@@ -432,7 +432,7 @@ def respond(assistant, device, text, t, dialog, prior, now, ttl):
             return None
         prior = None
     if prior and prior["action"] == "confirm_resume" and (not explicit or not req):
-        if t in ("да", "возобнови", "да возобнови", "да продолжи") or repeat:
+        if t in ("да", "возобнови", "да возобнови", "да продолжи", "продолжи") or repeat:
             if (not dialog or prior["dialog"] != dialog or not 0 <= now - prior["ts"] < ttl
                     or prior["snapshot"] != _signature(jobs)):
                 return Reply(_CHANGED)

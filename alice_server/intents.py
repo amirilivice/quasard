@@ -296,6 +296,6 @@ def match_music(text: str) -> tuple[str, str] | None:
         query = re.sub(r"\s+пожалуйста$", "", m.group(4)).strip()
         if not m.group(3) and re.fullmatch(r"(помодоро|пылесос\w*|робот\w*|сценари\w*|напоминани\w*|уборк\w*|лоток|фильм\w*|сериал\w*|субтитр\w*|погромче|потише)\b.*", query):
             return None
-        if query and not re.fullmatch(r"(свет|блютуз|bluetooth|телевизор|будильник|таймер)\b.*", query):
+        if query and not re.fullmatch(r"(свет|блютуз|bluetooth|телевизор|будильник|таймер|все таймеры)\b.*", query):
             return "search", query
     return None
