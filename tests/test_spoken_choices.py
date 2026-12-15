@@ -70,7 +70,40 @@ class SpokenChoices(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(s._command_offer)
         await self.say("На пять минут")
         await self.say("Да")
+        # bind недоступен в фикстуре: yes без bind больше не сжирает offer
+        self.assertIsNotNone(s._command_offer)
+        await self.say("нет")
         self.assertIsNone(s._command_offer)
+
+    async def test_search_offer_survives_empty_turn(self):
+        import time as _time
+
+        s = self.s
+        s._search_offer = (s.session_id, _time.monotonic() + 30)
+        await self.say("")
+        self.assertIsNotNone(s._search_offer)
+
+    async def test_command_offer_kept_after_bind_failure(self):
+        import time as _time
+
+        from alice_server.command_plan import Plan
+
+        s = self.s
+        s._command_offer = (s.session_id, _time.monotonic() + 45, "evt-1",
+                            Plan(command="поставь таймер на семь минут", action=True, voice_only=False))
+        answer = await self.say("да")
+        self.assertIn("Сейчас не могу", answer)
+        self.assertIsNotNone(s._command_offer)
+
+    async def test_track_offer_reasks_on_non_number_reply(self):
+        import time as _time
+
+        s = self.s
+        s._track_offer = (s.session_id, _time.monotonic() + 60, "audio_index", "item-1",
+                          ["1. Русская", "2. Английская"])
+        answer = await self.say("давай другое")
+        self.assertIn("Назови номер дорожки", answer)
+        self.assertIsNotNone(s._track_offer)
 
     async def test_stop_without_offer_and_explicit_transport_keep_pause(self):
         for command in ("Стоп", "Останови"):

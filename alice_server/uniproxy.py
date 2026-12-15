@@ -991,7 +991,9 @@ class UniproxySession:
         # input or cancellation also invalidates a prediction still in flight.
         turn = self._command_turn = object()
         search = getattr(self, "_search_offer", None)
-        self._search_offer = None
+        if search and not (search[0] == self.session_id and time.monotonic() < search[1]):
+            self._search_offer = None
+            search = None
         offer = getattr(self, "_command_offer", None)
         if offer and not (offer[0] == self.session_id and time.monotonic() < offer[1]):
             self._command_offer = None
@@ -1038,13 +1040,17 @@ class UniproxySession:
             yes = re.fullmatch(r"(?:да|подтверждаю|да[ ,]+(?:выполни|давай))[.!]?", text.strip(), re.I)
             no = re.fullmatch(r"(?:нет|отмена|не надо|не делай|отмени)[.!]?", text.strip(), re.I)
             if yes or no:
-                self._command_offer = None
                 if (yes and event_id and turn is self._command_turn and session == self.session_id
                         and time.monotonic() < expires and event_id != source_event
                         and command_plan.bind(assistant, self.device_id, plan) == plan):
+                    self._command_offer = None
                     self._remember_command(source_event, event_id)
                     return await self._dispatch(ref, request_id, seq, plan.command, None, resolved=True)
-                await self._speak_sentences(ref, request_id, seq, _aiter(["Ничего не меняю."]), [], False)
+                if no:
+                    self._command_offer = None
+                    await self._speak_sentences(ref, request_id, seq, _aiter(["Ничего не меняю."]), [], False)
+                else:
+                    await self._speak_sentences(ref, request_id, seq, _aiter(["Сейчас не могу это выполнить."]), [], False)
                 return
         if media_choices.stop_reply(text):
             stopped = (assistant.stop_pending_choice(self.device_id, self.session_id, media_offer)
@@ -1137,6 +1143,11 @@ class UniproxySession:
                         _aiter(["Назови один номер дорожки."]), [], False, force_listen=True)
                     return
                 track_command = emby.Command(track_offer[2], value=int(number[1]), item_id=track_offer[3])
+            elif intents.route(text, self.cfg.device.timezone) is None and intents.match_music(text) is None:
+                self._track_offer = track_offer
+                await self._speak_sentences(ref, request_id, seq,
+                    _aiter(["Назови номер дорожки из списка."]), [], False, force_listen=True)
+                return
         if songs:
             if media_choices.repeat(text):
                 await self._ask_song(ref, request_id, seq, songs[2], explicit=True)
@@ -1154,6 +1165,10 @@ class UniproxySession:
         # Never reinterpret a response to a numbered choice or a dictation.
         source = self._answer_users.get((ref, request_id)) if not (timer or media_offer) else None
         topic = bool(source and search and search[0] == self.session_id and time.monotonic() < search[1])
+        if timer:
+            self._timer_offer = timer
+        if search:
+            self._search_offer = None
         await self._dispatch(ref, request_id, seq, text, track_command, source=source, turn=turn, topic=topic)
 
     async def _dispatch(self, ref, request_id, seq, text, track_command, source=None, turn=None, resolved=False, topic=False):

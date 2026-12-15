@@ -119,4 +119,14 @@ class PauseAmbiguityTests(unittest.IsolatedAsyncioTestCase):
         emby.execute.assert_not_called()
         music.play_directives.assert_awaited()
 
+    async def test_timer_offer_restored_after_player_answer(self):
+        import time as _time
+
+        s, emby, music = self.make()
+        s._timer_offer = (s.session_id, _time.monotonic() + 60)
+        s._player_offer = (s.session_id, _time.monotonic() + 60, "pause")
+        await s._answer("ref", "req", 1, "музыка")
+        self.assertIsNotNone(s._timer_offer)
+
+
 
