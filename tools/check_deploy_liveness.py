@@ -14,6 +14,7 @@
 import argparse
 import hashlib
 import shutil
+import sqlite3
 import json
 import re
 import subprocess
@@ -28,6 +29,7 @@ ROOT = Path("/opt/kolonka")
 # Риск №1 из заметок: на добавленных в /opt файлах (tests/tools/...) копия «не знает»
 # о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.
 VALIDATION_PATH = Path("/devel/kolonka-validation-20261207")
+DB_PATH = ROOT / "data" / "assistant.sqlite3"
 DISK_PATHS = ["/opt/kolonka", "/srv/backups"]
 DISK_LIMIT_PCT = 90.0
 # Службы-«oneshot по дизайну» (пока не работают — это штатно, не DOWN).
@@ -215,6 +217,29 @@ def disk_pressures():
     return disk_over(pcts), pcts
 
 
+def sqlite_integrity(path):
+    """integrity_check + foreign_key_check на read-only соединении.
+    Возвращает (ok, sample): ok только если обе проверки чисты."""
+    try:
+        con = sqlite3.connect("file:" + str(path) + "?mode=ro", uri=True, timeout=5)
+        try:
+            bad = [str(r[0]) for r in con.execute("PRAGMA integrity_check") if r[0] != "ok"]
+            fk = con.execute("PRAGMA foreign_key_check").fetchall()
+            sample = bad[:3] + [str(x) for x in fk[:3]]
+            return (not bad and not fk), sample
+        finally:
+            con.close()
+    except Exception as e:
+        return False, [type(e).__name__]
+
+
+def db_integrity():
+    """Целостность рабочей БД помощника; отсутствующий файл - тоже Bad."""
+    if not DB_PATH.is_file():
+        return False, ["missing:" + str(DB_PATH)]
+    return sqlite_integrity(DB_PATH)
+
+
 def bridge_serving(timeout: float = 3.0):
     """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
 
@@ -338,6 +363,8 @@ def main():
 
     over, pcts = disk_pressures()
     rows.append("disk: " + " ".join(p + "=" + format(pcts.get(p, 0.0), ".1f") + "%" for p in DISK_PATHS) + " (limit " + str(DISK_LIMIT_PCT) + "%)")
+    db_ok, db_sample = db_integrity()
+    rows.append("db: integrity=" + ("ok" if db_ok else "BAD " + ";".join(db_sample)))
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -373,6 +400,11 @@ def main():
     if cdiv:
         print("\nVALIDATION_CONTENT_DRIFT: содержимое mirrorable-файлов /opt/kolonka расходится с валид-копией (инвентарь совпадает, байты - нет; нужен tools/sync_validation.sh):")
         for item in csample:
+            print(f"  {item}")
+        return 1
+    if not db_ok:
+        print("\nDB_INTEGRITY: проверка целостности БД не пройдена (integrity_check / foreign_key_check):")
+        for item in db_sample:
             print(f"  {item}")
         return 1
     if over:

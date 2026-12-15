@@ -1,5 +1,6 @@
 """Только фиктивные git-репозитории в tmpfs и чистую логику fresh(). Не трогает /opt и systemd."""
 import subprocess
+import sqlite3
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -172,6 +173,48 @@ class DiskOverLogic(unittest.TestCase):
 
     def test_empty_no_over(self):
         self.assertEqual(self.mod.disk_over({}), [])
+
+
+class DbIntegrityLogic(unittest.TestCase):
+    """Целостность БД: ok только при чистых integrity_check и foreign_key_check."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def _db(self, statements):
+        tmp = Path(tempfile.mkdtemp(prefix="kdb-"))
+        path = tmp / "t.sqlite3"
+        con = sqlite3.connect(str(path))
+        for s in statements:
+            con.execute(s)
+        con.commit()
+        con.close()
+        return path
+
+    def test_ok_db(self):
+        path = self._db(["CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT)", "INSERT INTO t VALUES (1, 'x')"])
+        ok, sample = self.mod.sqlite_integrity(path)
+        self.assertTrue(ok)
+        self.assertEqual(sample, [])
+
+    def test_fk_orphan_flagged(self):
+        path = self._db(["CREATE TABLE p (id INTEGER PRIMARY KEY)", "CREATE TABLE c (id INTEGER PRIMARY KEY, p_id INTEGER REFERENCES p(id))", "INSERT INTO c VALUES (1, 99)"])
+        ok, sample = self.mod.sqlite_integrity(path)
+        self.assertFalse(ok)
+        self.assertTrue(sample)
+
+    def test_garbage_file_flagged(self):
+        tmp = Path(tempfile.mkdtemp(prefix="kdb-"))
+        path = tmp / "bad.sqlite3"
+        path.write_bytes(b"not a database at all, definitely not sqlite" * 4)
+        ok, sample = self.mod.sqlite_integrity(path)
+        self.assertFalse(ok)
+        self.assertTrue(sample)
+
+    def test_missing_file_flagged(self):
+        ok, sample = self.mod.sqlite_integrity(Path(tempfile.mkdtemp(prefix="kdb-")) / "nope.sqlite3")
+        self.assertFalse(ok)
+        self.assertTrue(sample)
 
 
 class ParseUnitsProbe(unittest.TestCase):
