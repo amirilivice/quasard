@@ -445,6 +445,21 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertLess(elapsed, 0.8)
         self.assertEqual(data.json()["vacuum"], {"state": "charging", "battery": 100})
 
+    async def test_ask_continue_after_panel_conversation(self):
+        await self.pair()
+        calls = []
+
+        async def fake_stream(device, text, speaker=None):
+            calls.append(text)
+            yield "первый ответ" if len(calls) == 1 else "второй ответ"
+
+        self.a.svc.dialog = SimpleNamespace(stream=fake_stream)
+        r = await self.client.post("/assistant/ask", json={"text": "расскажи про космос"})
+        self.assertEqual(r.json()["answer"], "первый ответ")
+        r = await self.client.post("/assistant/ask", json={"text": "продолжи"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["answer"], "второй ответ")
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")

@@ -1009,7 +1009,8 @@ def router(assistant):
             _media_reply = await assistant.handle(device, text, dialog=device)
         _resume_reply = None
         _music_now = intents.match_music(text)
-        if _music_now and _music_now[0] == "resume" and (_ctx_now.get("pending") == "timer_choice" or _ctx_now.get("schedule_focus")):
+        if _music_now and _music_now[0] == "resume" and (_ctx_now.get("pending") == "timer_choice" or _ctx_now.get("schedule_focus")
+                or assistant.store.setting(device, "last_domain", "") == "conversation"):
             _resume_reply = await assistant.handle(device, text, dialog=device)
         if _resume_reply is not None:
             reply = _resume_reply
@@ -1066,6 +1067,8 @@ def router(assistant):
             try:
                 collected = [part async for part in assistant.svc.dialog.stream(device, text)]
                 answer = " ".join(collected).strip()
+                if answer:
+                    assistant.store.set_setting(device, "last_domain", "conversation")
             except Exception:
                 # Молчащая модель не должна становиться 500-й на панели: мягкий ответ и журнал.
                 log.exception("Диалог панели не ответил")
