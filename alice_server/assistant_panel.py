@@ -350,6 +350,9 @@ def router(assistant):
         token = secrets.token_urlsafe(32)
         with assistant.store.db:
             assistant.store.db.execute("INSERT INTO panel_sessions VALUES (?,?)", (token, now + 30 * 86400))
+            assistant.store.db.execute("DELETE FROM panel_sessions WHERE expires<?", (now,))
+            assistant.store.db.execute(
+                "DELETE FROM settings WHERE device='panel' AND name NOT IN (SELECT token FROM panel_sessions)")
         assistant.store.set_setting("panel", token, "acc:" + username)
         # Lax: cookie доезжает при переходе по ссылке из другого приложения; CSRF закрыт проверкой origin.
         # Secure только по HTTPS (наружу через nginx); по LAN-http иначе вход сломался бы.

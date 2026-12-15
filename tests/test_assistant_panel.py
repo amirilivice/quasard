@@ -382,6 +382,19 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get("/assistant/data")).status_code, 401)
         self.assertEqual((await self.client.post("/assistant/logout")).status_code, 401)
 
+    async def test_login_sweeps_expired_sessions_and_mirrors(self):
+        await self.pair()
+        self.a.store.db.execute("INSERT INTO panel_sessions VALUES (?,?)", ("expiredtok", time.time() - 1))
+        self.a.store.set_setting("panel", "expiredtok", "acc:tester")
+        self.a.store.db.commit()
+        response = await self.client.post("/assistant/login",
+                                          json={"username": "tester", "password": "secret123"})
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNone(self.a.store.db.execute(
+            "SELECT token FROM panel_sessions WHERE token='expiredtok'").fetchone())
+        self.assertIsNone(self.a.store.db.execute(
+            "SELECT name FROM settings WHERE device='panel' AND name='expiredtok'").fetchone())
+
     async def test_password_change_kills_other_sessions(self):
         await self.pair()
         other = self.second_client()
