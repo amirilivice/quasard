@@ -1,0 +1,163 @@
+#!/usr/bin/env python3
+"""Live panel E2E (round 9): real HTTP session against the deployed bridge.
+
+Creates a throwaway non-admin account, logs in over HTTP to 127.0.0.1:9080,
+exercises routed panel asks (music + queue) and an unauth control, then in
+finally: logout, delete probe rows everywhere, restore settings snapshot,
+delete the account. Prints only PASS/FAIL classes - never password, token
+or queue titles. Read-only wrt playback: no say_out is sent (spoken must
+stay False), routed kinds answer directly without the player.
+"""
+import hashlib
+import http.cookiejar
+import json
+import os
+import secrets
+import sqlite3
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, "/opt/kolonka")
+from alice_server import intents  # noqa: E402
+
+BASE = "http://127.0.0.1:9080"
+DB = "/opt/kolonka/data/assistant.sqlite3"
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))
+
+
+def call(opener, method, path, body=None, origin=True):
+    data = json.dumps(body).encode() if body is not None else None
+    headers = {"Content-Type": "application/json"}
+    if origin:
+        headers["Origin"] = BASE
+    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+    try:
+        with opener.open(req, timeout=10) as resp:
+            return resp.status, json.loads(resp.read().decode() or "{}")
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode()
+        try:
+            return e.code, json.loads(raw or "{}")
+        except Exception:
+            return e.code, {}
+
+
+def main():
+    if os.environ.get("KOLONKA_LIVE_E2E") != "1":
+        print("REFUSED: manual prod probe, touches the prod DB (creates+deletes a throwaway account).")
+        print("Run explicitly with KOLONKA_LIVE_E2E=1 on the server. Not a pytest test.")
+        return 2
+    username = "probe_r9_" + secrets.token_hex(4)
+    password = secrets.token_urlsafe(24)
+    device = "acc:" + username
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
+
+    con = sqlite3.connect(DB, timeout=10)
+    con.row_factory = sqlite3.Row
+    settings_before = con.execute("SELECT device, name, value FROM settings").fetchall()
+    accounts_before = con.execute("SELECT count(*) FROM accounts").fetchone()[0]
+    token_holder = {}
+
+    jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
+    plain = urllib.request.build_opener()
+
+    try:
+        with con:
+            con.execute(
+                "INSERT INTO accounts (username, pass_hash, role, email, created) VALUES (?,?,?,?,?)",
+                (username, salt + "$" + digest, "user", "", time.time()),
+            )
+        check("probe account inserted (role user)", True, "accounts=" + str(accounts_before + 1))
+
+        # unauth control: routed question without a session must not answer
+        st, _ = call(plain, "POST", "/assistant/ask", {"text": "что дальше в очереди ЗГПД?"}, origin=False)
+        check("unauth ask rejected", st == 401, "status=" + str(st))
+
+        st, body = call(opener, "POST", "/assistant/login", {"username": username, "password": password})
+        check("live login", st == 200 and body.get("ok") is True, "status=" + str(st))
+        for c in jar:
+            if c.name == "assistant_session":
+                token_holder["token"] = c.value
+        check("session cookie issued", bool(token_holder.get("token")))
+
+        phrase_music = "включи мою волну"
+        routed = intents.route(phrase_music)
+        check("music phrase routes kind=music", routed is not None and routed.kind == "music",
+              "kind=" + (routed.kind if routed else "None"))
+        st, body = call(opener, "POST", "/assistant/ask", {"text": phrase_music})
+        check("live ask music 200", st == 200, "status=" + str(st))
+        check("live ask music answer == routed text", body.get("answer") == (routed.text if routed else None))
+        check("live ask music panel does not play", "панель плеером не управляет" in (body.get("answer") or ""))
+        check("live ask music not spoken", body.get("spoken") is False)
+
+        phrase_queue = "что дальше в очереди ЗГПД?"
+        routed_q = intents.route(phrase_queue)
+        check("queue phrase routes kind=queue", routed_q is not None and routed_q.kind == "queue")
+        st, body = call(opener, "POST", "/assistant/ask", {"text": phrase_queue})
+        ans = body.get("answer") or ""
+        check("live ask queue 200", st == 200, "status=" + str(st))
+        branch = "unavailable" if any(m in ans for m in ("недоступна", "Не удалось", "Нет свежих")) else "preview"
+        check("live ask queue answered (branch only)", bool(ans), "branch=" + branch + " len=" + str(len(ans)))
+        check("live ask queue not spoken", body.get("spoken") is False)
+    finally:
+        # logout + full cleanup, best effort but verified below
+        try:
+            call(opener, "POST", "/assistant/logout", {})
+        except Exception:
+            pass
+        try:
+            with con:
+                tok = token_holder.get("token")
+                if tok:
+                    con.execute("DELETE FROM panel_sessions WHERE token=?", (tok,))
+                    con.execute("DELETE FROM settings WHERE device='panel' AND name=?", (tok,))
+                con.execute(
+                    "DELETE FROM plan_steps WHERE plan_id IN (SELECT id FROM plans WHERE device=?)",
+                    (device,),
+                )
+                for table in ("context", "events", "history", "items", "jobs", "memory",
+                              "outbox", "pet_log", "plans"):
+                    con.execute("DELETE FROM " + table + " WHERE device=?", (device,))
+                con.execute("DELETE FROM settings WHERE device=?", (device,))
+                con.execute("DELETE FROM settings WHERE device='panel' AND value=?", (device,))
+                # restore any settings rows the probe asks overwrote (e.g. last_answer)
+                for row in settings_before:
+                    con.execute(
+                        "INSERT OR REPLACE INTO settings (device, name, value) VALUES (?,?,?)",
+                        (row["device"], row["name"], row["value"]),
+                    )
+                con.execute("DELETE FROM accounts WHERE username=?", (username,))
+        except Exception as e:
+            check("cleanup transaction", False, type(e).__name__)
+        # verification of cleanliness
+        left_accounts = con.execute(
+            "SELECT count(*) FROM accounts WHERE username=?", (username,)).fetchone()[0]
+        check("probe account removed", left_accounts == 0)
+        left_rows = 0
+        for table in ("context", "events", "history", "items", "jobs", "memory", "outbox", "pet_log", "plans"):
+            left_rows += con.execute(
+                "SELECT count(*) FROM " + table + " WHERE device=?", (device,)).fetchone()[0]
+        left_settings = con.execute(
+            "SELECT count(*) FROM settings WHERE device=? OR value=?", (device, device)).fetchone()[0]
+        check("no probe device rows left", left_rows == 0 and left_settings == 0,
+              "device_rows=" + str(left_rows) + " settings=" + str(left_settings))
+        accounts_after = con.execute("SELECT count(*) FROM accounts").fetchone()[0]
+        check("accounts count restored", accounts_after == accounts_before,
+              "before=" + str(accounts_before) + " after=" + str(accounts_after))
+        con.close()
+
+    print("RESULT " + ("ALL_PASS" if all(results) else "HAS_FAILURES") + " checks=" + str(len(results)))
+    return 0 if all(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
