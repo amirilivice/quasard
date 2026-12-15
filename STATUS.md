@@ -1,6 +1,14 @@
 # Станция Мини 1 (YNDX-0004) — статус проекта
 
-Обновлено: 2026-12-08, утро. Устройство `192.168.200.57` (SSID `pppp`), quasar 1.324.4.11.
+Обновлено: 2026-12-15. Устройство `192.168.200.57` (SSID `pppp`), quasar 1.324.4.11. Актуальное состояние — следующий раздел; дальнейший текст — хроника по раундам.
+## Текущее состояние (15.12.2026)
+
+- Код прода `/opt/kolonka` совпадает с веткой `improve/hygiene-20261214` в форке phaeton87/quasard (PR #12 OPEN; прямой push в origin amirilivice/quasard закрыт 403, мердж — за владельцем апстрима). Свежий клон ветки проходит полный сьют 1242P/0F.
+- Панель: очередь ЗГПД и встроенные музыкальные интенты отвечают из чата тем же маршрутом `intents.route()`, что и голос, без модели и без управления плеером; без сессии `/assistant/ask` отвечает 401 (живой зонд `tools/live_panel_e2e.py`, только с `KOLONKA_LIVE_E2E=1`).
+- Автогард `tools/check_deploy_liveness.py` (systemd-таймер 30 мин) ловит 12 классов: STALE, DRIFT, PANEL_DOWN, PANEL_ASK_OPEN, SERVICE_DOWN, VALIDATION_INVENTORY_DRIFT, VALIDATION_CONTENT_DRIFT, DISK_PRESSURE, DB_INTEGRITY, CERT_EXPIRY, UNPUSHED, BACKUP_STALE.
+- Эксплуатация: приватные ключи 0600, журнал ограничен 1G, nightly ZFS-снапшоты свежие, бэкап БД проверен restore drill; зависимости обеих venv чисты по OSV (`tools/audit_deps_osv.py`).
+- Android: APK 3.46 (code 49) свеж по справке (106/106 фраз в dex), подпись непрерывна; сборка — `tools/build_android_apk.sh` из дерева home-integrated (подробности и lineage — в README).
+
 
 
 ## Помощник установлен 08.12.2026
