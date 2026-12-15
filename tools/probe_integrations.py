@@ -8,7 +8,7 @@
 - Emby на ТВ: GET /System/Info/Public без авторизации; недоступность ТВ -
   WARN (standby в простое норма), не FAIL.
 
-Запуск: python3 tools/probe_integrations.py
+Запуск: .venv/bin/python tools/probe_integrations.py (lotok-проба импортирует клиент моста)
 Exit 0 - все обязательные пробы живы; 1 - есть FAIL.
 """
 import json
@@ -92,10 +92,44 @@ def emby_probe():
         report("emby tv public", "WARN", "unreachable status=" + str(st) + " (standby?) dt=%.2fs" % dt)
 
 
+def wake_probe():
+    found = 0
+    for name in ("/proc/net/udp", "/proc/net/udp6"):
+        try:
+            rows = open(name).read().splitlines()[1:]
+        except Exception:
+            continue
+        for ln in rows:
+            parts = ln.split()
+            if len(parts) < 4:
+                continue
+            try:
+                lport = int(parts[1].rsplit(":", 1)[1], 16)
+            except Exception:
+                continue
+            if lport == 5999 and parts[3] == "07":
+                found += 1
+    report("wake udp listener", "PASS" if found else "FAIL", "sockets=" + str(found))
+
+
+def lotok_probe():
+    try:
+        import asyncio
+        from alice_server.lotok import Lotok
+
+        state = asyncio.run(Lotok()._request("GET", "/device"))
+        enabled = [a.get("id") for a in state.get("actions", []) if a.get("enabled")]
+        report("lotok device", "PASS", "state=" + str(state.get("state")) + " enabled=" + ",".join(enabled))
+    except Exception as e:
+        report("lotok device", "FAIL", type(e).__name__)
+
+
 def main():
     tts_probe()
     vacuum_probe()
     zgpd_probe()
+    wake_probe()
+    lotok_probe()
     emby_probe()
     failed = results.count("FAIL")
     print("RESULT " + ("ALL_PASS" if failed == 0 else "HAS_FAILURES") + " checks=" + str(len(results)))
