@@ -152,6 +152,36 @@ def main():
                             con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
             except Exception:
                 pass
+        items_before = set()
+        try:
+            items_before = {r[0] for r in con.execute("SELECT id FROM items").fetchall()}
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "добавь в покупки r55probe молоко"}, timeout=45)
+            ans_i = body.get("answer") or ""
+            items_created = {r[0] for r in con.execute("SELECT id FROM items").fetchall()} - items_before
+            check("live shopping add via chat", st == 200 and len(items_created) >= 1,
+                  "status=" + str(st) + " new_items=" + str(len(items_created)) + " ans=" + ans_i[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "список покупок"}, timeout=45)
+            ans_l = body.get("answer") or ""
+            check("live shopping list read-back", st == 200 and "r55probe" in ans_l.lower(),
+                  "status=" + str(st) + " ans=" + ans_l[:80])
+            if items_created:
+                marks = ",".join(str(int(i)) for i in items_created)
+                with con:
+                    con.execute("DELETE FROM items WHERE id IN (" + marks + ")")
+            items_final = {r[0] for r in con.execute("SELECT id FROM items").fetchall()}
+            check("shopping items cleaned to snapshot", items_final == items_before)
+        except Exception as e:
+            check("live shopping via chat", False, type(e).__name__)
+            try:
+                if items_before:
+                    now_items = {r[0] for r in con.execute("SELECT id FROM items").fetchall()}
+                    extra = now_items - items_before
+                    if extra:
+                        marks = ",".join(str(int(i)) for i in extra)
+                        with con:
+                            con.execute("DELETE FROM items WHERE id IN (" + marks + ")")
+            except Exception:
+                pass
         try:
             import asyncio
             from alice_server import command_plan
