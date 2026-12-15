@@ -1081,6 +1081,10 @@ class Assistant:
             return self.create_cleaning(device, ctx.get("target"), ctx.get("mode", "vacuum"), due,
                                         rec or {"days": list(range(7))})
         if ctx.get("pending") == "vacuum_room":
+            if ctx.get("dialog") != dialog or not (isinstance(ctx.get("ts"), (int, float)) and 0 <= time.time() - ctx["ts"] < TASK_REPLY_TTL):
+                self.store.set_context(device)
+                ctx = {}
+        if ctx.get("pending") == "vacuum_room":
             from .vacuum import ROOM_ALIASES, VacuumCommand
             room = ROOM_ALIASES.get(re.sub(r"^(?:в|на) ", "", t))
             if room or t in ("везде", "все комнаты", "всю квартиру"):
@@ -1649,12 +1653,15 @@ class Assistant:
             if sign:
                 self.store.set_context(device)  # сбросить возможный прошлый запрос знака
             else:
-                self.store.set_context(device, pending="horoscope_sign")
+                self.store.set_context(device, pending="horoscope_sign", dialog=dialog, ts=time.time())
             return None  # диалог сам подставит гороскоп или попросит назвать знак
         if ctx.get("pending") == "horoscope_sign":
-            sign = zodiac_sign(t)
-            horo = await horoscope_context(sign) if sign else None
-            self.store.set_context(device, web_context=horo or "")
+            if ctx.get("dialog") == dialog and isinstance(ctx.get("ts"), (int, float)) and 0 <= time.time() - ctx["ts"] < TASK_REPLY_TTL:
+                sign = zodiac_sign(t)
+                horo = await horoscope_context(sign) if sign else None
+                self.store.set_context(device, web_context=horo or "")
+            else:
+                self.store.set_context(device)
             return None
         from .assistant_math import calculate
         calculated = calculate(t)
@@ -1672,7 +1679,7 @@ class Assistant:
             last = self.store.setting(device, "vacuum_last")
             if isinstance(last, dict) and last.get("room") and time.time() - float(last.get("ts") or 0) <= 600:
                 return Reply(await self.svc.vacuum.execute(VacuumCommand(last["room"], v.mode)))
-            self.store.set_context(device, pending="vacuum_room", mode=v.mode)
+            self.store.set_context(device, pending="vacuum_room", mode=v.mode, dialog=dialog, ts=time.time())
             return Reply("Какую комнату убрать: коридор, кабинет, прихожую, кухню, спальню или гостиную?", True)
         return None
 

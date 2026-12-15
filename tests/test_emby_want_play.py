@@ -402,6 +402,22 @@ class WantPlayE2ETests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Телевизор включён, но Emby не открылся", reply)
         self.assertIn("превышено время ожидания", reply)
 
+    async def test_horoscope_pending_stale_does_not_bind(self):
+        import time as _time
+
+        store = self.fixture.a.store
+        store.set_context("speaker", pending="horoscope_sign", dialog="A", ts=_time.time() - 3600)
+        await self.fixture.a.handle("speaker", "Овен", dialog="A")
+        self.assertNotEqual(store.context("speaker").get("pending"), "horoscope_sign")
+
+    async def test_vacuum_room_cross_dialog_does_not_bind(self):
+        import time as _time
+
+        store = self.fixture.a.store
+        store.set_context("speaker", pending="vacuum_room", mode="dry", dialog="A", ts=_time.time())
+        await self.fixture.a.handle("speaker", "кухню", dialog="B")
+        self.assertNotEqual(store.context("speaker").get("pending"), "vacuum_room")
+
 if __name__ == "__main__":
     unittest.main()
 

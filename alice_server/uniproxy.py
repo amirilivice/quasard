@@ -632,6 +632,10 @@ class UniproxySession:
             return
         req.finalized = True
         log.info("Конец фразы (%s), %.1f c аудио, req=%s", reason, req.decoder.pcm.size / 16000, req.request_id[:8])
+        prev = getattr(self, "_current", None)
+        if prev is not None and not prev.done():
+            prev.cancel()
+            await asyncio.gather(prev, return_exceptions=True)
         self._current = self._spawn(self._process_voice(req, reason))
 
     async def _process_voice(self, req: VoiceRequest, reason: str = "") -> None:

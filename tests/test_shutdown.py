@@ -65,5 +65,24 @@ class ShutdownTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(ws.closed, 1)
 
 
+    async def test_finalize_voice_cancels_previous_current_first(self):
+        import asyncio as _asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        session = UniproxySession(_Ws(), self.svc)
+
+        async def _slow():
+            await _asyncio.sleep(60)
+
+        prev = _asyncio.create_task(_slow())
+        session._current = prev
+        session._process_voice = AsyncMock()
+        req = SimpleNamespace(finalized=False, request_id="12345678",
+                            decoder=SimpleNamespace(pcm=SimpleNamespace(size=16000)))
+        await session._finalize_voice(req, reason="test")
+        self.assertTrue(prev.done())
+        self.assertIsNot(session._current, prev)
+
 if __name__ == "__main__":
     unittest.main()
