@@ -29,7 +29,8 @@ def create_app(cfg: Config) -> HostPrefixMiddleware:
         # Служебные эндпоинты (wake, отладка) доступны только с локальной машины.
         if request.url.path.startswith(_INTERNAL):
             host = request.client.host if request.client else ""
-            if host not in ("127.0.0.1", "::1"):
+            proxied = bool(request.headers.get("x-real-ip") or request.headers.get("x-forwarded-for"))
+            if proxied or host not in ("127.0.0.1", "::1", "testclient"):
                 return JSONResponse({"status": "error", "error": "эндпоинт только локальный"}, status_code=403)
         return await call_next(request)
 

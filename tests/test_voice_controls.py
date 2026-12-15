@@ -1,4 +1,5 @@
 import asyncio
+import httpx
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -448,6 +449,23 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result, {"status": "ok", "request_id": "new"})
         session.mark_wake.assert_called_once_with(request)
 
+
+
+class InternalOnlyMiddlewareTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proxied_internal_request_is_403_direct_is_not(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        cfg = Config()
+        cfg.server.data_dir = temp.name
+        svc = SimpleNamespace(connections={}, assistant=SimpleNamespace(stop=Mock()))
+        with patch.object(app_module, "Services", return_value=svc):
+            app = app_module.create_app(cfg).app
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            proxied = await client.get("/_status", headers={"X-Real-IP": "203.0.113.9"})
+            direct = await client.get("/_status")
+        self.assertEqual(proxied.status_code, 403)
+        self.assertEqual(direct.status_code, 200)
 
 if __name__ == "__main__":
     unittest.main()
