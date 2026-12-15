@@ -6,7 +6,8 @@ from alice_server.webtools import topic_reply
 
 class TopicReplyTests(unittest.TestCase):
     def test_bare_transport_words_are_not_topics(self):
-        for text in ("ещё", "еще", "дальше", "назад", "пауза", "продолжи", "да", "нет"):
+        for text in ("ещё", "еще", "дальше", "назад", "пауза", "продолжи", "да", "нет",
+                         "ещё, пожалуйста", "дальше!"):
             self.assertFalse(topic_reply(text), text)
 
     def test_real_topics_still_pass(self):
