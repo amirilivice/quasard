@@ -120,6 +120,16 @@ def main():
             jobs_created = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()} - jobs_before
             check("live timer set via chat", st == 200 and len(jobs_created) >= 1,
                   "status=" + str(st) + " new_jobs=" + str(len(jobs_created)) + " ans=" + ans_t[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "отмени таймер"}, timeout=45)
+            ans_sc = body.get("answer") or ""
+            statuses_sc = []
+            for jid in jobs_created:
+                row_s = con.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
+                if row_s:
+                    statuses_sc.append(row_s[0])
+            check("live timer singular cancel via chat",
+                  st == 200 and bool(statuses_sc) and all(s == "cancelled" for s in statuses_sc),
+                  "status=" + str(st) + " ans=" + ans_sc[:60] + " statuses=" + ",".join(statuses_sc))
             st, body = call(opener, "POST", "/assistant/ask", {"text": "отмени все таймеры"}, timeout=45)
             ans_c = body.get("answer") or ""
             jobs_after_cancel = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
