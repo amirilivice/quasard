@@ -27,3 +27,18 @@ class WakePositionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class WakeEnvGuardTests(unittest.TestCase):
+    def test_safe_int_fallback_and_clamp(self):
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"WAKE_PORT": "abc"}):
+            self.assertEqual(wake_listener._safe_int("WAKE_PORT", 5999, 1, 65535), 5999)
+        with patch.dict(os.environ, {"WAKE_PORT": "99999"}):
+            self.assertEqual(wake_listener._safe_int("WAKE_PORT", 5999, 1, 65535), 65535)
+        with patch.dict(os.environ, {"MAX_WAKE_WORDS": ""}):
+            self.assertEqual(wake_listener._safe_int("MAX_WAKE_WORDS", 5, 0, 1000), 5)
+
+    def test_cancel_token_with_punctuation_anywhere(self):
+        self.assertEqual(wake_listener.control_for("ну заткнись!"), "cancel")
+        self.assertEqual(wake_listener.control_for("заткнись, пожалуйста"), "cancel")

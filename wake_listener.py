@@ -21,7 +21,16 @@ if hasattr(sys.stdout, "reconfigure"):
 
 MODEL_DIR = os.environ.get("VOSK_MODEL", "/opt/kolonka/models/vosk-model-small-ru-0.22")
 BRIDGE = os.environ.get("BRIDGE_URL", "http://127.0.0.1:9080")
-PORT = int(os.environ.get("WAKE_PORT", "5999"))
+def _safe_int(name: str, default: int, lo: int, hi: int) -> int:
+    try:
+        value = int(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        log.warning("Плохой env %s, беру дефолт %d", name, default)
+        return default
+    return min(hi, max(lo, value))
+
+
+PORT = _safe_int("WAKE_PORT", 5999, 1, 65535)
 CANCEL_COOLDOWN_S = 1.0
 # В гипотезах Vosk иногда встречается латиница вместо кириллицы.
 _LATIN = str.maketrans("aceoxpkmthy", "\u0430\u0441\u0435\u043e\u0445\u0440\u043a\u043c\u0442\u043d\u0443")
@@ -33,7 +42,8 @@ def fix_hypothesis(text: str) -> str:
 
 
 WAKE_WORDS = [w.strip().lower() for w in os.environ.get("WAKE_WORDS", "говно,гавно,говна,говне,гoвно").split(",") if w.strip()]
-MAX_WAKE_WORDS = int(os.environ.get("MAX_WAKE_WORDS", "5"))
+MAX_WAKE_WORDS = _safe_int("MAX_WAKE_WORDS", 5, 0, 1000)
+WAKE_SENDER_PREFIX = os.environ.get("WAKE_SENDER_PREFIX", "")
 SPEAKER_STATE = os.environ.get("SPEAKER_STATE", "/opt/kolonka/data/speaker_state.json")
 
 
@@ -64,7 +74,7 @@ def control_for(text: str, *, final: bool = True) -> str | None:
     t = fix_hypothesis(text.lower())
     words = t.split()
     # «заткнись»/конец — отмена, даже если слово встретилось не первым.
-    if final and ("заткнись" in words or is_end_dialog(t)):
+    if final and (any(_token(w) == "заткнись" for w in words) or is_end_dialog(t)):
         return "cancel"
     if not words:
         return None
@@ -116,12 +126,12 @@ def recover_interruption(pcm: bytes, text: str, model) -> str:
         check = KaldiRecognizer(model, 16000)
         check.AcceptWaveform(clip)
         heard = json.loads(check.FinalResult()).get("text") or ""
-        if "заткнись" in heard.split() and control_for(heard):
+        if any(_token(w) == "заткнись" for w in heard.split()) and control_for(heard):
             return heard
     return text
 
 
-def send_cancel(device_id: str) -> None:
+def send_cancel(device_id: str, text: str = "") -> bool:
     try:
         req = urllib.request.Request(f"{BRIDGE}/_cancel/{device_id}", data=b"{}",
                                      headers={"Content-Type": "application/json"})
@@ -129,9 +139,11 @@ def send_cancel(device_id: str) -> None:
             result = json.load(response)
         if result.get("status") != "ok":
             raise RuntimeError(result.get("error") or "команда не выполнена")
-        log.info("Диалог прерван")
+        log.info("Диалог прерван по %r", text[:80])
+        return True
     except Exception as e:  # noqa: BLE001
         log.warning("Не удалось прервать диалог: %r", e)
+        return False
 
 
 def device_id() -> str:
@@ -164,6 +176,10 @@ async def main() -> None:
     loop = asyncio.get_running_loop()
     dev = os.environ.get("DEVICE_ID") or await asyncio.to_thread(device_id)
     last_fire = -CANCEL_COOLDOWN_S
+    fail_until = 0.0
+    fail_gap = 1.0
+    recv_errors = 0
+    drops = 0
     jobs: set[asyncio.Task] = set()
     last_packet = loop.time()
     gap_reported = False
@@ -175,20 +191,34 @@ async def main() -> None:
     max_bytes = 6 * 32000
 
     async def process(text: str) -> None:
-        nonlocal dev, last_fire
+        nonlocal dev, last_fire, fail_until, fail_gap
         if "заткнись" in text and not control_for(text):
             try:
                 text = await asyncio.to_thread(recover_interruption, bytes(segment), text, model)
             except Exception:
                 log.warning("Не удалось перепроверить команду прерывания")
         segment.clear()
-        if not control_for(text) or time.monotonic() - last_fire < CANCEL_COOLDOWN_S:
+        if control_for(text) != "cancel" or time.monotonic() - last_fire < CANCEL_COOLDOWN_S \
+                or time.monotonic() < fail_until:
             return
         if not dev:
             dev = await asyncio.to_thread(device_id)
         if not dev:
             log.warning("ID устройства неизвестен, отмена пропущена")
             return
+
+        async def _run_cancel():
+            nonlocal last_fire, fail_gap, fail_until
+            if await asyncio.to_thread(send_cancel, dev, text):
+                last_fire = time.monotonic()
+                fail_gap = 1.0
+            else:
+                fail_until = time.monotonic() + fail_gap
+                fail_gap = min(30.0, fail_gap * 2)
+
+        job = asyncio.create_task(_run_cancel())
+        jobs.add(job)
+        job.add_done_callback(jobs.discard)
         last_fire = time.monotonic()
         job = asyncio.create_task(asyncio.to_thread(send_cancel, dev))
         jobs.add(job)
@@ -196,22 +226,39 @@ async def main() -> None:
 
     while True:
         try:
-            data = await asyncio.wait_for(loop.sock_recv(sock, 65536), timeout=0.25)
+            data, addr = await asyncio.wait_for(loop.sock_recvfrom(sock, 65536), timeout=0.25)
         except TimeoutError:
             idle = loop.time() - last_packet
             # Тап станции обрывается вместе с речью — хвоста тишины нет и конечная
             # точка Vosk не наступает; без финализации теряется команда.
             if idle > 0.8 and not flushed:
                 flushed = True
-                text = (json.loads(rec.FinalResult()).get("text") or "").lower()
-                rec.Reset()
-                await process(text)
+                try:
+                    text = (json.loads(rec.FinalResult()).get("text") or "").lower()
+                    rec.Reset()
+                except Exception:
+                    log.warning("Vosk flush упал, recognizer сброшен", exc_info=True)
+                    try:
+                        rec.Reset()
+                    except Exception:
+                        pass
+                    continue
             if not gap_reported and idle > 30:
                 gap_reported = True
                 log.warning("Нет аудио с колонки уже %.0f с — проверь mictap и сеть", idle)
             continue
         except Exception:  # noqa: BLE001
+            recv_errors += 1
+            if recv_errors >= 100:
+                log.error("UDP recv мёртв: %d ошибок подряд, перезапуск по systemd", recv_errors)
+                raise SystemExit(1)
             await asyncio.sleep(0.05)
+            continue
+        recv_errors = 0
+        if not data or len(data) > 4096 or (WAKE_SENDER_PREFIX and not addr[0].startswith(WAKE_SENDER_PREFIX)):
+            drops += 1
+            if drops % 1000 == 1:
+                log.warning("Отброшено пакетов с микрофона: %d (последний от %s, %d байт)", drops, addr[0], len(data))
             continue
         now = loop.time()
         gap_reported = False
@@ -221,8 +268,16 @@ async def main() -> None:
         last_packet = now
         if len(segment) <= max_bytes:
             segment.extend(data[:max_bytes + 1 - len(segment)])
-        if rec.AcceptWaveform(data):
-            await process(json.loads(rec.Result()).get("text") or "")
+        try:
+            if rec.AcceptWaveform(data):
+                await process(json.loads(rec.Result()).get("text") or "")
+        except Exception:
+            log.warning("Vosk decode упал, recognizer сброшен", exc_info=True)
+            segment.clear()
+            try:
+                rec.Reset()
+            except Exception:
+                pass
 
 
 if __name__ == "__main__":
