@@ -50,11 +50,15 @@ class SpokenChoices(unittest.IsolatedAsyncioTestCase):
                 self.no_device()
 
     async def test_stop_without_offer_and_explicit_transport_keep_pause(self):
-        for pending, command in ((False, "Стоп"), (False, "Останови"), (True, "Останови музыку"),
-                                 (True, "Музыку на паузу"), (True, "Пауза")):
+        for command in ("Стоп", "Останови"):
             with self.subTest(command=command):
-                if pending:
-                    self.offer()
+                self.s._music_command.reset_mock()
+                self.assertEqual(await self.say(command), "")
+                self.s._music_command.assert_not_awaited()
+                self.fx.tv.execute.assert_not_awaited()
+        for command in ("Останови музыку", "Музыку на паузу", "Пауза"):
+            with self.subTest(command=command):
+                self.offer()
                 self.s._music_command.reset_mock()
                 await self.say(command)
                 self.s._music_command.assert_awaited_once()
@@ -70,12 +74,12 @@ class SpokenChoices(unittest.IsolatedAsyncioTestCase):
         self.fx.tv.execute.assert_awaited_once()
         self.assertEqual(self.fx.tv.execute.await_args.args[0].action, "stop")
 
-    async def test_expired_stop_is_transport_again(self):
+    async def test_expired_stop_is_silent_when_idle(self):
         self.offer()
         self.age(61)
-        await self.say("Останови")
-        self.s._music_command.assert_awaited_once()
-        self.assertEqual(self.s._music_command.await_args.args[1], "pause")
+        self.s.svc.music.player_states = {}
+        self.assertEqual(await self.say("Останови"), "")
+        self.s._music_command.assert_not_awaited()
 
     async def test_ringing_timer_wins_over_the_list(self):
         other = self.store.add_job("speaker", "timer", "Запасной", time.time() + 600)

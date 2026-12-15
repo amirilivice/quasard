@@ -1044,7 +1044,11 @@ class UniproxySession:
             stopped = (assistant.stop_pending_choice(self.device_id, self.session_id, media_offer)
                        if assistant else media_offer)
             talking = assistant and assistant.conversational(self.device_id)
-            if stopped or (talking and intents.is_end_dialog(text)):
+            _state = (getattr(self.svc.music, "player_states", None) or {}).get(self.device_id) or {}
+            _playing = _state.get("PlayerState") == "Playing"
+            _emby = getattr(self.svc, "emby", None)
+            _tv_active = bool(_emby and _emby.active_for(self.device_id))
+            if stopped or (talking and intents.is_end_dialog(text)) or (not _playing and not _tv_active):
                 self._clear_offers(cancel=True)
                 if talking:
                     assistant.stop(self.device_id)

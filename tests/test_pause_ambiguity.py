@@ -84,3 +84,16 @@ class PauseAmbiguityTests(unittest.IsolatedAsyncioTestCase):
         await s._answer("ref", "req", 1, "пауза")
         text = " ".join(x for x in s.spoken if isinstance(x, str))
         self.assertTrue(text.rstrip().endswith("?"))
+    async def test_bare_stop_pauses_when_music_playing(self):
+        s, emby, music = self.make(player_state="Playing", tv_active=False)
+        await s._answer("ref", "req", 1, "стоп")
+        music.pause_directives.assert_awaited_once()
+        emby.execute.assert_not_called()
+
+    async def test_bare_stop_is_silent_when_idle(self):
+        s, emby, music = self.make(player_state=None, tv_active=False)
+        await s._answer("ref", "req", 1, "стоп")
+        self.assertEqual(self.said(s), "")
+        music.pause_directives.assert_not_called()
+        emby.execute.assert_not_called()
+
