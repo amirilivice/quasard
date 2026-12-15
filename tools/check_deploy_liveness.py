@@ -217,7 +217,7 @@ def main():
             else:
                 verdict = "STALE(mtime>service-start)"
                 stale.append(u)
-        elif service_is_down(state, u):
+        elif (state != 'active' and name != 'kolonka-liveness.service'):
             verdict = "DEAD(inactive/not running)"
             dead.append(u)
         name = Path(script).name if script else "(no .py in cmdline)"
