@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Read-only пробы живых интеграций: TTS, vacuum, ZGPD-прокси, Emby.
+
+Ничего не запускает на устройствах и не меняет состояние:
+- TTS: крошечный синтез «Привет» в Никуда (байты отбрасываются), замер dt.
+- Vacuum: GET /status локального сервиса (battery/state).
+- ZGPD-прокси: GET / - любой HTTP-ответ значит процесс жив (роута корня нет).
+- Emby на ТВ: GET /System/Info/Public без авторизации; недоступность ТВ -
+  WARN (standby в простое норма), не FAIL.
+
+Запуск: python3 tools/probe_integrations.py
+Exit 0 - все обязательные пробы живы; 1 - есть FAIL.
+"""
+import json
+import sys
+import time
+import tomllib
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+results = []
+
+
+def report(name, level, detail=""):
+    results.append(level)
+    print(level + " " + name + ((" :: " + detail) if detail else ""))
+
+
+def http(method, url, body=None, timeout=30):
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Content-Type": "application/json"}, method=method)
+    t0 = time.time()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, r.read(), time.time() - t0
+    except urllib.error.HTTPError as e:
+        return e.code, e.read(), time.time() - t0
+    except Exception as e:
+        return type(e).__name__, b"", time.time() - t0
+
+
+def tts_probe():
+    cfg_path = ROOT / "config.toml"
+    base = "http://127.0.0.1:8778/v1"
+    voice = "kseniya"
+    if cfg_path.is_file():
+        tts = tomllib.load(open(cfg_path, "rb")).get("tts", {})
+        base = str(tts.get("base_url", base)).rstrip("/")
+        voice = str(tts.get("voice", voice))
+    st, raw, dt = http("POST", base + "/audio/speech",
+                       {"model": "", "voice": voice, "input": "Привет", "response_format": "wav"},
+                       timeout=60)
+    ok = st == 200 and len(raw) > 1000
+    report("tts synth", "PASS" if ok else "FAIL",
+           "status=" + str(st) + " dt=%.2fs" % dt + " bytes=" + str(len(raw)))
+
+
+def vacuum_probe():
+    st, raw, dt = http("GET", "http://127.0.0.1:9086/status", timeout=10)
+    detail = "status=" + str(st) + " dt=%.2fs" % dt
+    ok = st == 200
+    if ok:
+        try:
+            d = json.loads(raw.decode())
+            safe = {k: d[k] for k in ("battery", "state", "charging") if k in d}
+            if safe:
+                detail += " " + str(safe)
+        except Exception:
+            pass
+    report("vacuum status", "PASS" if ok else "FAIL", detail)
+
+
+def zgpd_probe():
+    st, raw, dt = http("GET", "http://127.0.0.1:8085/", timeout=10)
+    ok = isinstance(st, int)  # любой HTTP-ответ = uvicorn жив; корня у прокси нет
+    report("zgpd proxy alive", "PASS" if ok else "FAIL",
+           "status=" + str(st) + " dt=%.2fs" % dt)
+
+
+def emby_probe():
+    st, raw, dt = http("GET", "http://192.168.200.33:8096/System/Info/Public", timeout=8)
+    if st == 200:
+        try:
+            ver = json.loads(raw.decode()).get("Version", "?")
+        except Exception:
+            ver = "?"
+        report("emby tv public", "PASS", "version=" + str(ver))
+    else:
+        report("emby tv public", "WARN", "unreachable status=" + str(st) + " (standby?) dt=%.2fs" % dt)
+
+
+def main():
+    tts_probe()
+    vacuum_probe()
+    zgpd_probe()
+    emby_probe()
+    failed = results.count("FAIL")
+    print("RESULT " + ("ALL_PASS" if failed == 0 else "HAS_FAILURES") + " checks=" + str(len(results)))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
