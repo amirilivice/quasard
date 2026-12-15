@@ -106,6 +106,20 @@ class AssistantStore:
                                      json.dumps({"migrated_from_item": row["id"]}, ensure_ascii=False)))
                 self.db.execute("DELETE FROM items WHERE id=?", (row["id"],))
 
+        try:
+            with self.db:
+                _cutoff = time.time() - 90 * 86400
+                self.db.execute(
+                    "DELETE FROM outbox WHERE status IN ('spoken','dismissed','cancelled') AND created<?",
+                    (_cutoff,))
+                self.db.execute(
+                    "DELETE FROM jobs WHERE status IN ('done','cancelled') AND due<? "
+                    "AND NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.job_id=jobs.id "
+                    "AND outbox.status IN ('pending','sent'))",
+                    (_cutoff,))
+        except Exception:
+            pass
+
     def setting(self, device: str, name: str, default=None):
         row = self.db.execute("SELECT value FROM settings WHERE device=? AND name=?", (device, name)).fetchone()
         return json.loads(row[0]) if row else default

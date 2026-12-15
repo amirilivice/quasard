@@ -365,6 +365,32 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.json()["answer"], "Отменила.")
         self.assertNotEqual(self.a.store.context(self.device()).get("pending"), "media_choice")
 
+    async def test_store_init_prunes_old_terminal_rows(self):
+        from alice_server.assistant_store import AssistantStore
+
+        store = self.a.store
+        now = time.time()
+        old = now - 100 * 86400
+        store.add_job(self.device(), "timer", "old-done", old, {})
+        store.add_job(self.device(), "timer", "recent-done", now - 3600, {})
+        store.add_job(self.device(), "reminder", "guarded", old, {})
+        store.db.execute("UPDATE jobs SET status='done'")
+        ids = {r[1]: r[0] for r in store.db.execute("SELECT id, label FROM jobs").fetchall()}
+        store.db.execute("INSERT INTO outbox (token, job_id, device, text, status, created, next_try) VALUES ('guardtok', ?, ?, 'x', 'pending', ?, ?)", (ids["guarded"], self.device(), old, old))
+        store.db.execute("INSERT INTO outbox (token, job_id, device, text, status, created, next_try) VALUES ('oldtok', ?, ?, 'x', 'spoken', ?, ?)", (ids["old-done"], self.device(), old, old))
+        store.db.commit()
+        fresh = AssistantStore(store.path)
+
+        def job_status(jid):
+            row = fresh.db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
+            return row[0] if row else None
+
+        self.assertIsNone(job_status(ids["old-done"]))
+        self.assertEqual(job_status(ids["recent-done"]), "done")
+        self.assertEqual(job_status(ids["guarded"]), "done")
+        self.assertIsNone(fresh.db.execute("SELECT token FROM outbox WHERE token='oldtok'").fetchone())
+        self.assertIsNotNone(fresh.db.execute("SELECT token FROM outbox WHERE token='guardtok'").fetchone())
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")

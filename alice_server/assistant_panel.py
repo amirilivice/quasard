@@ -994,7 +994,15 @@ def router(assistant):
         if not text:
             raise HTTPException(422, "Нужен вопрос до 1000 символов")
         routed = intents.route(text, assistant.tz)
-        if routed is not None and routed.kind == "queue":
+        _ctx_now = assistant.store.context(device)
+        _media_reply = None
+        if _ctx_now.get("pending") in ("media_choice", "emby_episode") and voice_intent.media_cancel(text):
+            _media_reply = await assistant.handle(device, text, dialog=device)
+        if _media_reply is not None:
+            reply = _media_reply
+            web = False
+            can_plan = False
+        elif routed is not None and routed.kind == "queue":
             reply = intents.IntentResult(_station_queue(assistant, device))
             can_plan = False
         elif routed is not None and routed.kind in ("", "end", "reset", "music"):
