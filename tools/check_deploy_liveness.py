@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
-"""Контроль лайвнеса деплоя служб kolonka: правка файла != запущенный код.
+"""Контроль лайвнеса деплоя + дрейфа дерева служб kolonka: правка != запущенный код.
 
-Правки /opt/kolonka попадают в работающий сервис только после `systemctl restart`.
-Скрипт сравнивает mtime исполняемого файла каждой службы с её ActiveEnterTimestamp:
-файл изменён ПОСЛЕ старта процесса => в проде крутится старый код (STALE).
+Два класса риска (главный урок проекта: прод-правки живут в /opt/kolonka и не
+всегда попадают ни в работающий процесс, ни в git):
+  1) STALE  — файл на диске новее процесса службы;
+  2) DRIFT  — рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
+     т.е. развёрнутый код расходится с историей репо (базис: урок 2026-12-13).
 
 Использование:
-  python3 tools/check_deploy_liveness.py            # таблица + exit(0 если всё fresh)
+  python3 tools/check_deploy_liveness.py            # таблица + exit(0 если всё fresh и дерево чистое)
   python3 tools/check_deploy_liveness.py --restart  # рестартовать STALE-службы
-
-Кolonka-bridge запускается uvicorn-модулем (путь .py не в cmdline) — для него отдельно
-сравниваются mtime alice_server/app.py и alice_server/assistant_panel.py.
-Возвращает 0 без STALE, 1 при наличии STALE (до --restart).
 """
 import argparse
 import re
@@ -22,6 +20,7 @@ from pathlib import Path
 
 ROOT = Path("/opt/kolonka")
 BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py"]
+GIT_DIR = ROOT / ".git"
 
 
 def svc_field(unit, field):
@@ -53,6 +52,19 @@ def script_from_pid(pid):
     except Exception:
         pass
     return "", 0.0
+
+
+def git_porcelain(repo):
+    """Возвращает (count, sample) грязных путей git-дерева, 0 если голая/нет .git."""
+    if not (repo / ".git").is_dir():
+        return 0, []
+    try:
+        out = subprocess.run(["git", "-C", str(repo), "status", "--porcelain", "-z"],
+                             capture_output=True, text=True)
+        items = [x for x in out.stdout.split("\0") if x.strip()]
+        return len(items), items[:8]
+    except Exception:
+        return -1, []
 
 
 def main():
@@ -90,26 +102,28 @@ def main():
         enter = svc_field(u, "ActiveEnterTimestamp")
         enter_epoch = parse_ts(enter)
         verdict = "n/a"
-        stalest = ""
         if state == "active":
-            all_fresh = True
-            worst = ""
+            all_fresh, worst = True, ""
             for rel in BRIDGE_FILES:
                 p = ROOT / rel
                 if p.exists():
                     mt = p.stat().st_mtime
                     fresh = mt <= enter_epoch if enter_epoch else True
                     if not fresh:
-                        all_fresh = False
-                        worst = rel
+                        all_fresh, worst = False, rel
                         stale.append(u)
-            verdict = "fresh" if all_fresh else "STALE(" + worst + ")"
+            verdict = "fresh" if all_fresh else f"STALE({worst})"
         rows.append(f"{u:24} {state:8} enter={enter[:16]:16} script=(uvicorn module) "
                     f"mtime=bridge-files {verdict}")
 
+    drift_count, drift_sample = git_porcelain(ROOT)
+    rows.append("")
+    rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
+        (" " + " | ".join(drift_sample)) if drift_sample else " (clean)"))
+
     print("\n".join(rows))
     if stale:
-        print("\nSTALE: файл(ы) новее работающего процесса — прод отдаёт старый код.")
+        print("\nSTALE: файл(ы) новее работающего процесса — прод отдаёт старый код:")
         for u in stale:
             print(f"  systemctl restart {u}")
         if args.restart:
@@ -117,7 +131,12 @@ def main():
                 r = subprocess.run(["systemctl", "restart", u], capture_output=True, text=True)
                 print(f"  restart {u}: rc={r.returncode} {r.stderr.strip()}")
         return 1
-    print("\nOK: все активные службы kolonka свежие (mtime <= старта процесса).")
+    if drift_count:
+        print("\nDRIFT: рабочее дерево /opt/kolonka грязное — развёрнутый код расходится с git:")
+        for item in drift_sample:
+            print(f"  {item}")
+        return 1
+    print("\nOK: службы kolonka свежие (mtime <= старта процесса) и рабочее дерево git чистое.")
     return 0
 
 

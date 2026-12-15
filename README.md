@@ -645,4 +645,10 @@ python3 tools/check_deploy_liveness.py --restart  # рестартовать о�
 Для каждой активной службы сравнивается mtime исполняемого `.py` (из /proc/<pid>/cmdline)
 с `ActiveEnterTimestamp`. STALE = файл изменён после старта процесса. Для
 kolonka-bridge (uvicorn запускается модулем; путь `.py` не в cmdline) отдельно
-сравниваются mtime `alice_server/app.py` и `alice_server/assistant_panel.py`.
+сравниваются mtime `alice_server/app.py` и `alice_server/assistant_panel.py`.Помимо лайвнеса процесса, печатает строку `git /opt/kolonka: <N> dirty path(s)` и
+завершается кодом 1 при DRIFT: рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
+т.е. развёрнутый код расходится с историей репо (второй главный риск проекта после устаревшего процесса).
+Полные юнит-тесты `tests/test_deploy_liveness.py` — только tmpfs-git (чисто/untracked/non-repo), rc=0, suite 1197P/0F.Помимо лайвнеса процесса, печатает строку `git /opt/kolonka: <N> dirty path(s)` и
+завершается кодом 1 при DRIFT: рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
+т.е. развёрнутый код расходится с историей репо (второй главный риск проекта после устаревшего процесса).
+Полные юнит-тесты `tests/test_deploy_liveness.py` — только tmpfs-git (чисто/untracked/non-repo), rc=0, suite 1197P/0F.
