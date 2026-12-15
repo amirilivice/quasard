@@ -321,6 +321,16 @@ class WantPlayE2ETests(unittest.IsolatedAsyncioTestCase):
 
 
 
+
+    async def test_execute_malformed_catalog_payload_is_spoken_failure(self):
+        from alice_server.emby_commands import match as emby_match
+
+        self.emby._request = AsyncMock(return_value=[{"Id": "x"}])
+        cmd = emby_match("найди фильм Дюна")
+        self.assertIsNotNone(cmd)
+        reply = await self.emby.execute(cmd, "speaker")
+        self.assertIn("Не удалось выполнить команду на телевизоре", reply)
+
 if __name__ == "__main__":
     unittest.main()
 

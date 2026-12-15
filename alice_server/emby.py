@@ -1114,6 +1114,7 @@ class Emby:
                     "seek": "Перематываю.", "middle": "Перематываю на середину.", "seek_absolute": "Перематываю.", "start": "Включаю сначала."}.get(command.action, "Готово.")
         except RuntimeError as exc:
             return str(exc)
-        except (OSError, ValueError, httpx.HTTPError, asyncio.TimeoutError, WebSocketException):
+        except (OSError, ValueError, KeyError, TypeError, IndexError, AttributeError,
+                httpx.HTTPError, asyncio.TimeoutError, WebSocketException):
             log.exception("Ошибка управления Emby")
             return "Не удалось выполнить команду на телевизоре. Попробуй ещё раз."
