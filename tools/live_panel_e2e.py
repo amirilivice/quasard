@@ -279,6 +279,43 @@ def main():
                             con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
             except Exception:
                 pass
+        alm_before = set()
+        try:
+            alm_before = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "поставь будильник на завтра в 7:30"}, timeout=45)
+            ans_a = body.get("answer") or ""
+            alm_created = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()} - alm_before
+            alm_kinds = []
+            for jid in alm_created:
+                row_k = con.execute("SELECT kind FROM jobs WHERE id=?", (jid,)).fetchone()
+                if row_k:
+                    alm_kinds.append(row_k[0])
+            check("live alarm set via chat", st == 200 and "alarm" in alm_kinds,
+                  "status=" + str(st) + " new_jobs=" + str(len(alm_created)) + " ans=" + ans_a[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "покажи будильники"}, timeout=45)
+            ans_al = body.get("answer") or ""
+            check("live alarm list read-back", st == 200 and ("7:30" in ans_al or "семь" in ans_al.lower()),
+                  "status=" + str(st) + " ans=" + ans_al[:80])
+            if alm_created:
+                marks = ",".join(str(int(i)) for i in alm_created)
+                with con:
+                    con.execute("DELETE FROM outbox WHERE job_id IN (" + marks + ")")
+                    con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
+            alm_final = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            check("alarm jobs cleaned to snapshot", alm_final == alm_before)
+        except Exception as e:
+            check("live alarm via chat", False, type(e).__name__)
+            try:
+                if alm_before:
+                    now_alm = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+                    extra = now_alm - alm_before
+                    if extra:
+                        marks = ",".join(str(int(i)) for i in extra)
+                        with con:
+                            con.execute("DELETE FROM outbox WHERE job_id IN (" + marks + ")")
+                            con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
+            except Exception:
+                pass
         try:
             import asyncio
             from alice_server import command_plan
