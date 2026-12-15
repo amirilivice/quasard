@@ -717,8 +717,8 @@ class Assistant:
                 speech = f"Напоминаю: {job['label']}."
             self.store.update_job(job["id"], job["device"], status="done")
             self.store.enqueue(job["device"], speech)
-        except (httpx.HTTPError, OSError, ValueError, RuntimeError):
-            pass
+        except (httpx.HTTPError, OSError, ValueError, RuntimeError) as exc:
+            log.warning("check_condition не выполнился для job %s: %r", job["id"], exc)
 
     def log_event(self, device, kind, title=""):
         """Журнал дома. Сбой записи не должен ломать ни озвучивание, ни опрос устройств."""

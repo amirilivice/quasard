@@ -52,3 +52,10 @@ class LotokTests(unittest.IsolatedAsyncioTestCase):
         })
         self.assertEqual(await client.clean(), "Не удалось связаться с лотком. Попробуй ещё раз.")
 
+    async def test_unknown_room_label_falls_back_without_keyerror(self):
+        client = vacuum.Vacuum()
+        client._request = AsyncMock(return_value={"status": "ok"})
+        reply = await client.execute(vacuum.VacuumCommand(room="балкон", mode="dry"))
+        self.assertIn("балкон", reply)
+
+

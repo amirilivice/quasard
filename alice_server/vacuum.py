@@ -106,4 +106,4 @@ class Vacuum:
         if command.room == "все":
             task = "влажную" if command.mode == "mop" else "сухую"
             return f"Начинаю {task} уборку всей квартиры."
-        return f"Отправляю пылесос {ROOM_LABELS[command.room]} {task}."
+        return f"Отправляю пылесос {ROOM_LABELS.get(command.room, 'в ' + command.room)} {task}."

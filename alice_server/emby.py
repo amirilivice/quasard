@@ -845,7 +845,7 @@ class Emby:
                 return result
             if command.action == "on":
                 try:
-                    await self.session(wake=True)
+                    await self.session(wake=True, deadline=time.monotonic() + PLAY_VOICE_LIMIT_S)
                 except RuntimeError as exc:
                     try:
                         state = await self.tv.power_state()
@@ -883,7 +883,7 @@ class Emby:
             # A request about the film on screen must not turn on the TV
             # or silently select the last title from viewing history.
             current = command.kind == "current"
-            session = await self.session(wake=command.action == "resume" and not current)
+            session = await self.session(wake=command.action == "resume" and not current, deadline=time.monotonic() + PLAY_VOICE_LIMIT_S)
             sid = session["Id"]
             state = session.get("PlayState") or {}
             item = session.get("NowPlayingItem") or {}

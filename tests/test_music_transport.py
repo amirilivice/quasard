@@ -87,3 +87,28 @@ class RateFailureTests(unittest.IsolatedAsyncioTestCase):
         music._http = dead_http
         result = await music.rate("speaker", True)
         self.assertIsNone(result)
+
+class RadioDeadlineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_radio_genre_loop_stops_at_deadline(self):
+        import asyncio as _asyncio
+        from unittest.mock import patch
+
+        from alice_server import music_zgpd
+        from alice_server.music_zgpd import Music
+
+        music = Music.__new__(Music)
+        calls = []
+
+        async def fake_get(path):
+            calls.append(path)
+            if path.endswith("/api/radio/genres"):
+                return {"genres": [{"key": f"g{i}", "label": f"жанр{i}"} for i in range(6)]}
+            await _asyncio.sleep(0.2)
+            return {"stations": []}
+
+        music._get = fake_get
+        with patch.object(music_zgpd, "_RADIO_DEADLINE_S", 0.35):
+            result = await music._radio_station("джаз")
+        self.assertIsNone(result)
+        station_calls = [c for c in calls if "stations?genre=" in c]
+        self.assertLessEqual(len(station_calls), 3)

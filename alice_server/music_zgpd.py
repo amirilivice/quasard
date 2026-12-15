@@ -23,6 +23,7 @@ from .protocol import client_action
 log = logging.getLogger("music.zgpd")
 
 BASE = os.environ.get("ZGPD_BASE", "http://192.168.200.2")
+_RADIO_DEADLINE_S = 25.0
 PUBLIC_BASE = os.environ.get("ZGPD_PUBLIC_BASE", "http://192.168.200.2:8085")
 
 # Подтверждение запуска (раунд 27): ожидание свежего доказательства ограничено.
@@ -192,7 +193,10 @@ class Music:
                 return genre_label, [self._radio_track(st)]
             return None
         # поиск станции по названию: перебираем жанры, пока не найдём совпадение
+        _deadline = time.monotonic() + _RADIO_DEADLINE_S
         for g in genres:
+            if time.monotonic() > _deadline:
+                break
             stations = (await self._get(f"/api/radio/stations?genre={g['key']}")).get("stations") or []
             scored = sorted(((_score(query, s.get("name", "")), s) for s in stations),
                             key=lambda x: x[0], reverse=True)

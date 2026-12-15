@@ -341,3 +341,16 @@ class InspectTimeoutTests(unittest.IsolatedAsyncioTestCase):
         emby._search_episode = slow
         reply = await emby.inspect_episode(SimpleNamespace(action="availability_question"))
         self.assertIn("Не удалось проверить каталог Emby", reply)
+
+class SessionDeadlineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_session_wake_with_past_deadline_times_out_immediately(self):
+        import time as _time
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from alice_server.emby import Emby
+
+        emby = Emby.__new__(Emby)
+        emby.tv = SimpleNamespace(ensure_emby=AsyncMock(return_value=True))
+        with self.assertRaises(TimeoutError):
+            await emby.session(wake=True, deadline=_time.monotonic() - 1)
