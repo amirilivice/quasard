@@ -107,7 +107,7 @@ def main():
             degraded = "Модель сейчас молчит" in ans_g
             check("live ask general 200", st == 200, "status=" + str(st) + " dt=" + format(dt, ".1f") + "s")
             check("live ask general answered not degraded", bool(ans_g) and not degraded)
-            check("live ask general within 30s", dt < 30)
+            check("live ask general within 45s", dt < 45)
         except Exception as e:
             check("live ask general question", False, type(e).__name__)
 

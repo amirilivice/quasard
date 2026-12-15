@@ -35,7 +35,7 @@ model = "qwen/qwen3.8-27b"
 temperature = 0.6
 max_tokens = 400
 # Таймаут первого токена основной и резервной модели (защита от ложных фолбэков)
-first_token_timeout = 12.0
+first_token_timeout = 45.0
 fallback_first_token_timeout = 25.0
 history_turns = 8
 history_ttl_s = 300        # через 5 минут тишины диалог начинается заново
