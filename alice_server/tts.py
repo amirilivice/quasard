@@ -78,10 +78,15 @@ class Synthesizer:
             try:
                 pcm, rate = await self._openai(text, self.cfg.base_url)
             except Exception:
-                if not getattr(self.cfg, "fallback_base_url", ""):
+                if getattr(self.cfg, "fallback_engine", "") == "gemini":
+                    log.warning("Локальный TTS недоступен, беру Gemini", exc_info=True)
+                    pcm, rate = await self._gemini(
+                        text, "https://generativelanguage.googleapis.com/v1beta", voice="Puck")
+                elif not getattr(self.cfg, "fallback_base_url", ""):
                     raise
-                log.warning("Основной TTS недоступен, беру резервный", exc_info=True)
-                pcm, rate = await self._openai(text, self.cfg.fallback_base_url)
+                else:
+                    log.warning("Основной TTS недоступен, беру резервный", exc_info=True)
+                    pcm, rate = await self._openai(text, self.cfg.fallback_base_url)
         elif self.cfg.engine == "gemini":
             try:
                 pcm, rate = await self._gemini(text)
@@ -136,7 +141,7 @@ class Synthesizer:
         r.raise_for_status()
         return await asyncio.to_thread(decode_to_pcm, r.content), 48000
 
-    async def _gemini(self, text: str) -> tuple[np.ndarray, int]:
+    async def _gemini(self, text: str, base_url: str | None = None, voice: str | None = None) -> tuple[np.ndarray, int]:
         if self._client is None:
             import httpx
 
@@ -145,10 +150,10 @@ class Synthesizer:
             "contents": [{"parts": [{"text": text}]}],
             "generationConfig": {
                 "responseModalities": ["AUDIO"],
-                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": self.cfg.voice or "Puck"}}},
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice or self.cfg.voice or "Puck"}}},
             },
         }
-        url = self.cfg.base_url.rstrip("/") + f"/models/{self.cfg.gemini_model}:generateContent"
+        url = (base_url or self.cfg.base_url).rstrip("/") + f"/models/{self.cfg.gemini_model}:generateContent"
         # Бесплатный тариф отдаёт ~3–4 запросов в минуту: одна пауза и повтор,
         # иначе голос каждые пару фраз съезжает на локальный резерв.
         for attempt in range(2):

@@ -112,6 +112,7 @@ class TtsCfg:
     gemini_model: str = "gemini-3.8-flash-tts"
     # если основной сервер синтеза недоступен (например, выключен ПК) — пробуем этот
     fallback_base_url: str = ""
+    fallback_engine: str = ""
     cache: bool = True
 
 

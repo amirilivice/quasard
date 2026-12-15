@@ -137,6 +137,26 @@ class TtsGeminiTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(called["base"], "http://local/v1")
         self.assertEqual(syn._client.calls, 2)
 
+    async def test_openai_failure_falls_back_to_gemini(self):
+        syn = Synthesizer(self._cfg(engine="openai", fallback_engine="gemini",
+                                    fallback_base_url="", cache=False), Path(tempfile.mkdtemp()))
+
+        async def boom(text, base):
+            raise RuntimeError("local down")
+
+        async def fake_gemini(text, base_url=None, voice=None):
+            fake_gemini.calls.append((text, base_url, voice))
+            return "gemini-pcm", 48000
+
+        fake_gemini.calls = []
+        syn._openai = boom
+        syn._gemini = fake_gemini
+        pcm, rate = await syn.synth_pcm("привет")
+        self.assertEqual((pcm, rate), ("gemini-pcm", 48000))
+        self.assertEqual(fake_gemini.calls[0][1],
+                         "https://generativelanguage.googleapis.com/v1beta")
+        self.assertEqual(fake_gemini.calls[0][2], "Puck")
+
     async def test_raises_without_fallback(self):
         syn = Synthesizer(self._cfg(fallback_base_url=""), Path(tempfile.mkdtemp()))
 
