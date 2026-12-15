@@ -26,10 +26,29 @@ from .config import TtsCfg
 log = logging.getLogger("tts")
 
 
+def _prune_tts_cache(cache_dir, keep_days=30.0, now=None):
+    """Удаляет *.npz кэша синтеза старше keep_days; возвращает число удалённых."""
+    cutoff = (time.time() if now is None else now) - keep_days * 86400
+    removed = 0
+    for p in cache_dir.glob("*.npz"):
+        try:
+            if p.is_file() and p.stat().st_mtime < cutoff:
+                p.unlink()
+                removed += 1
+        except Exception:
+            continue
+    return removed
+
+
 class Synthesizer:
     def __init__(self, cfg: TtsCfg, cache_dir: Path) -> None:
         self.cfg = cfg
         self.cache_dir = cache_dir / "tts_cache"
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            _prune_tts_cache(self.cache_dir)
+        except Exception:
+            pass
         self._lock = threading.Lock()
         self._client = None
 

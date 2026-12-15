@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import logging.handlers
 
 import uvicorn
 
@@ -42,7 +43,7 @@ def main() -> None:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     # дублируем лог в файл: удобно смотреть удалённо и после закрытия окна
     cfg.data_path.mkdir(parents=True, exist_ok=True)
-    fh = logging.FileHandler(cfg.data_path / "server.log", encoding="utf-8")
+    fh = logging.handlers.RotatingFileHandler(cfg.data_path / "server.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8")
     fh.setFormatter(logging.Formatter(fmt))
     logging.getLogger().addHandler(fh)
     for name in ("uvicorn", "uvicorn.error"):

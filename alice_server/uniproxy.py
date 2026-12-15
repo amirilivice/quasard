@@ -198,6 +198,20 @@ class Services:
                     log.warning("Не удалось закрыть соединение %s при остановке", getattr(sess, "session_id", "?"), exc_info=True)
 
 
+def _prune_traffic(d, keep_days=30.0, now=None):
+    """Удаляет *.jsonl трафика старше keep_days; возвращает число удалённых."""
+    cutoff = (time.time() if now is None else now) - keep_days * 86400
+    removed = 0
+    for p in d.glob("*.jsonl"):
+        try:
+            if p.is_file() and p.stat().st_mtime < cutoff:
+                p.unlink()
+                removed += 1
+        except Exception:
+            continue
+    return removed
+
+
 class UniproxySession:
     def __init__(self, ws: WebSocket, svc: Services) -> None:
         self.ws = ws
@@ -225,6 +239,10 @@ class UniproxySession:
         if self.cfg.server.log_traffic:
             d = self.cfg.data_path / "traffic"
             d.mkdir(parents=True, exist_ok=True)
+            try:
+                _prune_traffic(d)
+            except Exception:
+                pass
             self._traffic = open(d / f"{time.strftime('%Y%m%d')}_{self.device_id}.jsonl", "a", encoding="utf-8")
 
     # ------------------------------------------------------------ io
