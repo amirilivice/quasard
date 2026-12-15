@@ -142,7 +142,7 @@ class MediaDialogue:
         if current_video(title):
             self.pending.pop(device, None)
             return None
-        if title in ("отмена", "не надо", "забудь"):
+        if title in ("отмена", "не надо", "забудь", "да", "нет", "дальше", "назад", "ещё", "еще"):
             self.pending.pop(device, None)
             return Reply("Отменила.")
         # Only a short title answer to our own question; commands keep their normal routes.

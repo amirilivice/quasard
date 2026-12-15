@@ -184,6 +184,11 @@ class MediaFollowupTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.answer("11 сезон 9 серию"),"Какого сериала?")
         self.f.emby._request.assert_not_awaited()
 
+    async def test_bare_answer_is_not_series_title(self):
+        for word in ("да", "нет", "дальше", "ещё"):
+            self.assertEqual(await self.answer("11 сезон 9 серию"), "Какого сериала?")
+            self.assertEqual(await self.answer(word), "Отменила.")
+
     async def test_explicit_series_selection_establishes_play_intent(self):
         await self.answer("найди сериал Клиника")
         await self.answer("включи первый")
