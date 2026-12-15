@@ -126,8 +126,51 @@ def lotok_probe():
         report("lotok device", "FAIL", type(e).__name__)
 
 
+def asr_probe():
+    try:
+        import asyncio
+        import wave
+
+        import numpy as np
+        from alice_server.asr import Recognizer
+        from alice_server.config import load_config
+
+        cfg = load_config(str(ROOT / "config.toml"))
+        tts = cfg.tts
+        body = {"model": "", "voice": tts.voice, "input": "Привет, как дела?", "response_format": "wav"}
+        st, raw, _dt = http("POST", str(tts.base_url).rstrip("/") + "/audio/speech", body, timeout=60)
+        if st != 200:
+            report("asr cloud synth", "FAIL", "tts status=" + str(st))
+            return
+        tmp = ROOT / "data" / ".asr_probe_tmp.wav"
+        tmp.write_bytes(raw)
+        try:
+            with wave.open(str(tmp), "rb") as w:
+                frames = w.readframes(w.getnframes())
+                rate = w.getframerate()
+                ch = w.getnchannels()
+        finally:
+            tmp.unlink(missing_ok=True)
+        sig = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+        if ch > 1:
+            sig = sig[::ch]
+        if rate != 16000:
+            n_new = int(round(len(sig) * 16000 / rate))
+            sig = np.interp(np.linspace(0, len(sig) - 1, n_new), np.arange(len(sig)), sig)
+        pcm = np.concatenate([np.zeros(8000, dtype=np.float32), sig, np.zeros(8000, dtype=np.float32)])
+        rec = Recognizer(cfg.asr, state_dir=str(cfg.data_path))
+        t0 = time.time()
+        text = asyncio.run(rec.transcribe(pcm))
+        ok = "привет" in (text or "").lower()
+        report("asr cloud synth", "PASS" if ok else "FAIL",
+               "dt=%.1fs" % (time.time() - t0) + " text=" + repr((text or "")[:40]))
+    except Exception as e:
+        report("asr cloud synth", "FAIL", type(e).__name__)
+
+
 def main():
     tts_probe()
+    asr_probe()
     vacuum_probe()
     zgpd_probe()
     wake_probe()
