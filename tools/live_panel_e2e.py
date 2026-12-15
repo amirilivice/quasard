@@ -141,7 +141,9 @@ def main():
             st = raw_wav = None
             for _attempt in range(2):
                 try:
-                    st, raw_wav, _dt = call(opener, "POST", str(tts.base_url).rstrip("/") + "/audio/speech", body, timeout=60)
+                    _req = urllib.request.Request(str(tts.base_url).rstrip("/") + "/audio/speech", data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}, method="POST")
+                    with urllib.request.urlopen(_req, timeout=60) as _resp:
+                        st, raw_wav = _resp.status, _resp.read()
                     break
                 except Exception:
                     if _attempt == 1:
