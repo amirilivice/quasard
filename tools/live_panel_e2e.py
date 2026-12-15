@@ -52,7 +52,7 @@ def call(opener, method, path, body=None, origin=True, timeout=10):
 def main():
     if os.environ.get("KOLONKA_LIVE_E2E") != "1":
         print("REFUSED: manual prod probe, touches the prod DB (creates+deletes a throwaway account).")
-        print("Run explicitly with KOLONKA_LIVE_E2E=1 on the server. Not a pytest test.")
+        print("Run from repo root: KOLONKA_LIVE_E2E=1 .venv/bin/python tools/live_panel_e2e.py (venv needed for the plan-chain import). Not a pytest test.")
         return 2
     username = "probe_r9_" + secrets.token_hex(4)
     password = secrets.token_urlsafe(24)
@@ -110,6 +110,20 @@ def main():
             check("live ask general within 45s", dt < 45)
         except Exception as e:
             check("live ask general question", False, type(e).__name__)
+
+        try:
+            import asyncio
+            from alice_server import command_plan
+            from alice_server.config import load_config
+
+            cfg = load_config("/opt/kolonka/config.toml")
+            t0 = time.time()
+            plan = asyncio.run(command_plan.propose("приглуши звук", cfg.llm))
+            dt = time.time() - t0
+            check("live plan propose paraphrase", plan is not None and plan.command == "сделай тише",
+                  "dt=" + format(dt, ".1f") + "s")
+        except Exception as e:
+            check("live plan propose paraphrase", False, type(e).__name__)
 
         phrase_queue = "что дальше в очереди ЗГПД?"
         routed_q = intents.route(phrase_queue)
