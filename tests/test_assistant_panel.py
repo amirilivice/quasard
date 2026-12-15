@@ -327,6 +327,32 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual((await self.client.get("/assistant/static/nope.js")).status_code, 404)
 
+    async def test_ask_strips_wake_word_before_handle(self):
+        await self.pair()
+        r = await self.client.post("/assistant/ask", json={"text": "алиса поставь таймер на 5 минут"})
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("Таймер", r.json()["answer"])
+        jobs = self.a.store.db.execute(
+            "SELECT count(*) FROM jobs WHERE kind='timer' AND status='active'").fetchone()[0]
+        self.assertEqual(jobs, 1)
+        self.assertEqual((await self.client.post("/assistant/ask", json={"text": "алиса"})).status_code, 422)
+
+    async def test_ask_declined_and_multiple_match_voice_gate(self):
+        await self.pair()
+        r = await self.client.post("/assistant/ask", json={"text": "не включай музыку"})
+        self.assertEqual(r.json()["answer"], "Хорошо, ничего не меняю.")
+        r = await self.client.post("/assistant/ask", json={"text": "поставь таймер и включи музыку"})
+        self.assertEqual(r.json()["answer"], "Я услышала несколько действий. Какое выполнить первым?")
+
+    async def test_ask_silent_and_sound_intents_are_not_defeater(self):
+        await self.pair()
+        for phrase, expected in (("стоп", "Хорошо, молчу."), ("хватит", "Хорошо, молчу."),
+                                 ("сделай громче", "громче"), ("сделай тише", "тише")):
+            r = await self.client.post("/assistant/ask", json={"text": phrase})
+            self.assertEqual(r.status_code, 200, phrase)
+            self.assertIn(expected, r.json()["answer"], phrase)
+            self.assertNotIn("Сейчас не получилось ответить.", r.json()["answer"], phrase)
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")

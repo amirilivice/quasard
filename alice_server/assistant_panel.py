@@ -18,7 +18,7 @@ import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
-from . import assistant_calendar, command_plan, intents, maintenance, webtools
+from . import assistant_calendar, command_plan, intents, maintenance, phrases, voice_intent, webtools
 from .scenario_parse import parse as parse_scenario
 
 _URL_RE = re.compile(r"https?://\S+")
@@ -990,6 +990,9 @@ def router(assistant):
         text = str(data.get("text", "")).strip()
         if not text or len(text) > 1000:
             raise HTTPException(422, "Нужен вопрос до 1000 символов")
+        text = phrases.strip_wake_word(text).strip()
+        if not text:
+            raise HTTPException(422, "Нужен вопрос до 1000 символов")
         routed = intents.route(text, assistant.tz)
         if routed is not None and routed.kind == "queue":
             reply = intents.IntentResult(_station_queue(assistant, device))
@@ -1000,9 +1003,17 @@ def router(assistant):
             web = False
             can_plan = False
         else:
-            web = webtools.prefer_search(assistant, device, text)
-            can_plan = not web and command_plan.available(assistant, device)
-            reply = None if web else await assistant.handle(device, text)
+            verdict = voice_intent.interpret_voice(text)
+            if verdict.declined or verdict.multiple_actions:
+                reply = intents.IntentResult(text=(
+                    "Хорошо, ничего не меняю." if verdict.declined
+                    else "Я услышала несколько действий. Какое выполнить первым?"))
+                web = False
+                can_plan = False
+            else:
+                web = webtools.prefer_search(assistant, device, text)
+                can_plan = not web and command_plan.available(assistant, device)
+                reply = None if web else await assistant.handle(device, text)
         suggestion = None
         if reply is None and can_plan and command_plan.domains(text) and command_plan.available(assistant, device):
             plan = await command_plan.propose(text, assistant.svc.cfg.llm)
@@ -1018,6 +1029,14 @@ def router(assistant):
             answer = suggestion
         elif reply is not None:
             answer = reply.text
+            if not answer:
+                _names = [d.get("name", "") for d in (reply.directives or []) if isinstance(d, dict)]
+                if "sound_louder" in _names:
+                    answer = "Хорошо, делаю громче."
+                elif "sound_quiter" in _names:
+                    answer = "Хорошо, делаю тише."
+                else:
+                    answer = "Хорошо, молчу."
         else:
             try:
                 collected = [part async for part in assistant.svc.dialog.stream(device, text)]

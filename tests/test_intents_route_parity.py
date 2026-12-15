@@ -78,3 +78,8 @@ def test_film_rating_is_not_music_like():
 def test_what_playing_variants():
     for phrase in ("что за песня играет", "какой трек играет", "какая песня играет"):
         assert intents.match_music(phrase) == ("what", ""), phrase
+
+def test_stop_music_pause_variants():
+    assert intents.match_music("стоп музыку") == ("pause", "")
+    assert intents.match_music("хватит играть") == ("pause", "")
+    assert intents.match_music("стоп") == ("pause", "")
