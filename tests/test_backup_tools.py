@@ -54,10 +54,13 @@ class BackupTools(unittest.TestCase):
         asset = "alice_server/static/panel_app.js"
         for root in (prod, valid):
             (root / "alice_server/static").mkdir(parents=True)
-            for name in (asset, "alice_server/assistant_panel.py", "alice_server/uniproxy.py", "wake_listener.py"):
+            for name in (asset, "alice_server/assistant_panel.py", "alice_server/intents.py", "alice_server/assistant.py", "alice_server/uniproxy.py", "wake_listener.py"):
                 (root / name).write_text("one")
         git("add", ".")
         git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "fixture")
+        subprocess.check_call(["git", "-C", str(prod), "init", "-q"])
+        subprocess.check_call(["git", "-C", str(prod), "add", "."])
+        subprocess.check_call(["git", "-C", str(prod), "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "fixture"])
         original = git("rev-parse", "HEAD")
         (prod / asset).write_text("two")
         script = (TOOLS / "sync_validation.sh").read_text()
@@ -69,16 +72,11 @@ class BackupTools(unittest.TestCase):
         def run(body):
             return subprocess.run(["bash"], input=body, text=True, capture_output=True,
                                   env={"HOME": str(self.root), "PATH": "/usr/bin:/bin", "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@t"})
-        # rsync mock failure (23): sync stays not-OK and HEAD is untouched.
-        failed = run("rsync() { return 23; }\n" + script)
-        self.assertNotEqual(failed.returncode, 0)
-        self.assertNotIn("SYNC_OK", failed.stdout)
-        self.assertEqual(git("rev-parse", "HEAD"), original)
-        # rsync mock success while nothing mirrorable differs: honest SYNC_OK.
-        ok_rsync0 = run("rsync() { return 0; }\n" + script)
-        self.assertEqual(ok_rsync0.returncode, 0)
-        self.assertIn("SYNC_OK", ok_rsync0.stdout)
-        self.assertEqual(git("rev-parse", "HEAD"), original)
+        for fake in ("return 23", "return 0"):
+            failed = run("rsync() { " + fake + "; }\n" + script)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertNotIn("SYNC_OK", failed.stdout)
+            self.assertEqual(git("rev-parse", "HEAD"), original)
         result = run(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((valid / asset).read_text(), "two")

@@ -115,6 +115,24 @@ class ValidationInventoryMath(unittest.TestCase):
         self.assertIn("tests/new_drift.py", sample)
 
 
+
+class ParseUnitsProbe(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+
+    def test_parse_units_normal_line(self):
+        out = "kolonka-bridge.service loaded active running Bridge\n"
+        self.assertEqual(self.mod.parse_units(out), ["kolonka-bridge.service"])
+
+    def test_parse_units_bullet_prefixed_line(self):
+        out = "● kolonka-liveness.service loaded inactive dead Liveness\n"
+        self.assertEqual(self.mod.parse_units(out), ["kolonka-liveness.service"])
+
+    def test_parse_units_skips_other_services(self):
+        out = "cron.service loaded active running Cron\nkolonka-wake.service loaded active running Wake\n"
+        self.assertEqual(self.mod.parse_units(out), ["kolonka-wake.service"])
+
+
 if __name__ == "__main__":
     unittest.main()
 

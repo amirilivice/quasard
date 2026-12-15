@@ -192,14 +192,28 @@ def panel_ask_auth(timeout: float = 3.0):
         return True, f"не удалось достучаться: {type(e).__name__} (route не живой — отдельный сигнал)"
 
 
+def parse_units(text):
+    """Имена юнитов из вывода systemctl list-units.
+    Строка неактивного/проблемного юнита может начинаться с маркера-буллета,
+    поэтому берём первый токен, оканчивающийся на .service, а не первый токен строки.
+    """
+    units = []
+    for line in text.splitlines():
+        if "kolonka-" not in line:
+            continue
+        toks = [t for t in line.split() if t.endswith(".service")]
+        if toks and toks[0] not in units:
+            units.append(toks[0])
+    return units
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--restart", action="store_true", help="рестартовать обнаруженные STALE-службы")
     args = ap.parse_args()
 
-    units = [l.split()[0] for l in
-             subprocess.run(["systemctl", "list-units", "--type=service", "--all", "--no-pager"],
-                            capture_output=True, text=True).stdout.splitlines() if "kolonka-" in l]
+    units = parse_units(subprocess.run(["systemctl", "list-units", "--type=service", "--all", "--no-pager"],
+                                       capture_output=True, text=True).stdout)
 
     stale = []
     dead = []
@@ -217,11 +231,8 @@ def main():
             else:
                 verdict = "STALE(mtime>service-start)"
                 stale.append(u)
-        elif (state != 'active' and name != 'kolonka-liveness.service'):
-            if name == "kolonka-liveness.service":
-            verdict = "n/a(oneshot)"
-            continue
-        verdict = "DEAD(inactive/not running)"
+        elif service_is_down(state, u):
+            verdict = "DEAD(inactive/not running)"
             dead.append(u)
         name = Path(script).name if script else "(no .py in cmdline)"
         mt_s = time.strftime("%m-%d %H:%M", time.localtime(mt)) if mt else "?"
