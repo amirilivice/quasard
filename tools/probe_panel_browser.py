@@ -55,9 +55,13 @@ def cleanup(con, username, device, snapshot):
 def main():
     if os.environ.get("KOLONKA_LIVE_E2E") != "1":
         print("REFUSED: manual gated probe (creates+removes a throwaway account on prod DB).")
-        print("Run from repo root: KOLONKA_LIVE_E2E=1 .venv/bin/python tools/probe_panel_browser.py [screenshot_path]")
+        print("Run from repo root: KOLONKA_LIVE_E2E=1 .venv/bin/python tools/probe_panel_browser.py [--mobile] [screenshot_path]")
         return 2
-    shot_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/panel_live_probe.png"
+    mobile = "--mobile" in sys.argv[1:]
+    shot_path = "/tmp/panel_live_probe.png"
+    for arg in sys.argv[1:]:
+        if arg != "--mobile":
+            shot_path = arg
     username = "probe_br_" + secrets.token_hex(3)
     password = secrets.token_urlsafe(18)
     device = "acc:" + username
@@ -83,7 +87,9 @@ def main():
         page_errors = []
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
-            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            ctx_kwargs = ({"viewport": {"width": 390, "height": 844}, "is_mobile": True, "has_touch": True}
+                          if mobile else {"viewport": {"width": 1280, "height": 800}})
+            page = browser.new_context(**ctx_kwargs).new_page()
             page.on("console", lambda m: console_errors.append(m.text[:200]) if m.type == "error" else None)
             page.on("pageerror", lambda e: page_errors.append(str(e)[:200]))
             page.goto(BASE + "/assistant/", wait_until="domcontentloaded", timeout=30000)
@@ -94,6 +100,9 @@ def main():
             page.get_by_role("button", name="Войти").click()
             page.wait_for_selector("text=Спросить колонку", timeout=15000)
             check("home screen after login", True)
+            if mobile:
+                overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+                check("mobile no horizontal overflow", overflow <= 1, "overflow_px=" + str(overflow))
             page.screenshot(path=shot_path)
             print("  screenshot:", shot_path)
             page.get_by_role("button", name="Чат", exact=True).click()
