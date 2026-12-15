@@ -168,10 +168,51 @@ def asr_probe():
         report("asr cloud synth", "FAIL", type(e).__name__)
 
 
+def zgpd_chain_probe():
+    try:
+        import asyncio
+        import os
+
+        os.environ.setdefault("ZGPD_BASE", "http://127.0.0.1:8001")
+        os.environ.setdefault("ZGPD_PUBLIC_BASE", "http://192.168.200.2:8085")
+        os.environ.setdefault("ZGPD_TOKEN_FILE", str(ROOT / "data" / "zgpd_token.txt"))
+        from alice_server.config import load_config
+        from alice_server.music_zgpd import Music
+
+        cfg = load_config(str(ROOT / "config.toml"))
+        music = Music(cfg.music, cfg.data_path)
+        if not music.enabled:
+            report("zgpd search+stream", "FAIL", "no token")
+            return
+
+        async def go():
+            cands = await music.song_candidates("Feeder Guillotine")
+            if not cands:
+                return None
+            url, _br = await music.stream_url(cands[0])
+            return url
+
+        t0 = time.time()
+        url = asyncio.run(go())
+        if not url:
+            report("zgpd search+stream", "FAIL", "no candidates")
+            return
+        req = urllib.request.Request(url, headers={"Range": "bytes=0-2047"}, method="GET")
+        with urllib.request.urlopen(req, timeout=30) as r:
+            chunk = r.read(2048)
+            ok = r.status in (200, 206) and len(chunk) > 0
+            report("zgpd search+stream", "PASS" if ok else "FAIL",
+                   "dt=%.1fs" % (time.time() - t0) + " status=" + str(r.status)
+                   + " range=" + str(r.headers.get("Content-Range")))
+    except Exception as e:
+        report("zgpd search+stream", "FAIL", type(e).__name__)
+
+
 def main():
     tts_probe()
     asr_probe()
     vacuum_probe()
+    zgpd_chain_probe()
     zgpd_probe()
     wake_probe()
     lotok_probe()
