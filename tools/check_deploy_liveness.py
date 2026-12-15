@@ -14,6 +14,7 @@
   python3 tools/check_deploy_liveness.py --restart  # рестартовать STALE-службы
 """
 import argparse
+import os
 import hashlib
 import datetime
 import ssl
@@ -28,7 +29,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
-ROOT = Path("/opt/kolonka")
+ROOT = Path(os.environ.get("KOLONKA_ROOT", "/opt/kolonka")).expanduser()
 # Валид-копия, с которой гоняются тесты (инвентарь = git ls-files /opt vs копия).
 # Риск №1 из заметок: на добавленных в /opt файлах (tests/tools/...) копия «не знает»
 # о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.

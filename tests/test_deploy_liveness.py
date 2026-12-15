@@ -346,6 +346,16 @@ class UnitMirrorDriftTests(unittest.TestCase):
         drift = self.mod.unit_mirror_drift(self.root, self.etc)
         self.assertTrue(any("kolonka-x.timer" in d for d in drift))
 
+class RootEnvTests(unittest.TestCase):
+    def test_root_env_override(self):
+        import os
+        from unittest.mock import patch
+
+        with patch.dict(os.environ, {"KOLONKA_ROOT": "/tmp/kolonka-elsewhere"}):
+            mod = _load()
+        self.assertEqual(str(mod.ROOT), "/tmp/kolonka-elsewhere")
+
+
 class ApkDriftTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load()
