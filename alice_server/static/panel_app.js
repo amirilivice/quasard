@@ -1314,10 +1314,13 @@ const memoryView = {
       store.memEditing = m.id; store.memTitle = m.title; store.memBody = m.body || "";
     }
     async function saveEdit(id) {
+      if (form.busy) return;
+      form.busy = true;
       try {
         await api("memory", { action: "update", id, title: store.memTitle, body: store.memBody });
         store.memEditing = 0; await reload(); toast("Записи обновлены");
       } catch (e) { toast(e.message, true); }
+      finally { form.busy = false; }
     }
     async function del(id) {
       if (!confirm("Удалить запись из памяти?")) return;
@@ -1325,11 +1328,14 @@ const memoryView = {
       catch (e) { toast(e.message, true); }
     }
     async function rebuild() {
+      if (form.busy) return;
+      form.busy = true;
       try {
         const r = await api("memory", { action: "rebuild" }, 120000);
         toast(r.report && r.report.reason ? r.report.reason
           : "Индекс перестроен: записей " + (r.report ? r.report.rows : 0));
       } catch (e) { toast(e.message, true); }
+      finally { form.busy = false; }
     }
     function fmt(ts) { return new Date(ts * 1000).toLocaleDateString("ru-RU"); }
     return { store, MEM_KINDS, form, search, add, find, startEdit, saveEdit, del, rebuild, fmt };
@@ -2001,10 +2007,13 @@ const scenariosView = {
       toast("Копия в черновике: «Сохранить сценарий» запишет её, оригинал не изменён");
     }
     async function runCustom(sc) {
+      if (runsBusy.value) return;
+      runsBusy.value = true;
       try {
         const r = await api("scenario/run", { label: sc.label });
         toast((r.replies || []).join(" ") || "Сценарий выполнен");
       } catch (e) { toast(e.message, true); }
+      finally { runsBusy.value = false; }
       await fetchRuns(sc.label);
     }
     return { store, SCENES, SCENE_ACTIONS, custom, newSc, sceneValues, editScene, saveScene, saveCustom, removeCustom,
@@ -2083,7 +2092,7 @@ const scenariosView = {
               </ul>
             </span>
             <span class="row scenario-card-actions">
-              <button class="btn tiny primary" @click="runCustom(sc)">Запустить</button>
+              <button class="btn tiny primary" :disabled="runsBusy" @click="runCustom(sc)">Запустить</button>
               <button class="btn tiny" @click="editCustom(i)">Изменить</button>
               <button class="btn tiny danger scenario-remove" @click="removeCustom(i)">Удалить</button>
             </span>
@@ -2145,12 +2154,16 @@ const usersView = {
       try { users.value = (await api("users")).users; } catch (e) { users.value = []; }
     }
     loadUsers();
+    const busy = ref(false);
     async function addUser() {
+      if (busy.value) return;
+      busy.value = true;
       try {
         await api("users", { username: newUser.username, password: newUser.password });
         newUser.username = ""; newUser.password = "";
         await loadUsers(); toast("Пользователь добавлен");
       } catch (e) { toast(e.message, true); }
+      finally { busy.value = false; }
     }
     async function removeUser(username) {
       if (!confirm("Удалить учётку «" + username + "» вместе со всеми её данными?")) return;
