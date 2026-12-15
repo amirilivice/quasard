@@ -216,7 +216,6 @@ class BridgeServingProbe(unittest.TestCase):
         return cm
 
     def test_bridge_serving_200_is_serving(self):
-        import urllib.request
         from unittest.mock import patch
         with patch("urllib.request.urlopen", return_value=self._cm(200)):
             serving, detail = self.mod.bridge_serving()
@@ -224,7 +223,6 @@ class BridgeServingProbe(unittest.TestCase):
         self.assertEqual(detail, "HTTP 200")
 
     def test_bridge_serving_non_200_is_not_serving(self):
-        import urllib.request
         from unittest.mock import patch
         with patch("urllib.request.urlopen", return_value=self._cm(503)):
             serving, detail = self.mod.bridge_serving()
@@ -249,7 +247,6 @@ class PanelAskAuthProbe(unittest.TestCase):
 
     def _post(self, status=None, exc=None):
         from unittest.mock import patch, MagicMock
-        import urllib.error
 
         if exc is not None:
             with patch("urllib.request.urlopen", side_effect=exc):
