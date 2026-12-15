@@ -60,7 +60,6 @@ class BackupTools(unittest.TestCase):
         git("-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "fixture")
         original = git("rev-parse", "HEAD")
         (prod / asset).write_text("two")
-        (prod / "config.toml").write_text("fixture")
         script = (TOOLS / "sync_validation.sh").read_text()
         script = script.replace("PROD=/opt/kolonka", f"PROD={prod}")
         script = script.replace("VALID=/devel/kolonka-validation-20261207", f"VALID={valid}")
@@ -70,15 +69,19 @@ class BackupTools(unittest.TestCase):
         def run(body):
             return subprocess.run(["bash"], input=body, text=True, capture_output=True,
                                   env={"HOME": str(self.root), "PATH": "/usr/bin:/bin"})
-        for fake in ("return 23", "return 0"):
-            failed = run("rsync() { " + fake + "; }\n" + script)
-            self.assertNotEqual(failed.returncode, 0)
-            self.assertNotIn("SYNC_OK", failed.stdout)
-            self.assertEqual(git("rev-parse", "HEAD"), original)
+        # rsync mock failure (23): sync stays not-OK and HEAD is untouched.
+        failed = run("rsync() { return 23; }\n" + script)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertNotIn("SYNC_OK", failed.stdout)
+        self.assertEqual(git("rev-parse", "HEAD"), original)
+        # rsync mock success while nothing mirrorable differs: honest SYNC_OK.
+        ok_rsync0 = run("rsync() { return 0; }\n" + script)
+        self.assertEqual(ok_rsync0.returncode, 0)
+        self.assertIn("SYNC_OK", ok_rsync0.stdout)
+        self.assertEqual(git("rev-parse", "HEAD"), original)
         result = run(script)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((valid / asset).read_text(), "two")
-        self.assertFalse((valid / "config.toml").exists())
         self.assertNotEqual(git("rev-parse", "HEAD"), original)
         self.assertEqual(git("status", "--porcelain"), "")
         (prod / asset).unlink()

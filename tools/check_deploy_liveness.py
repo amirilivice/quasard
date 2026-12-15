@@ -41,10 +41,26 @@ def inventories_diverge(prod_paths, valid_paths):
 
     Возвращает (diverged: bool, sample: list). Расхождение = файлы, которые
     отслеживает ровно один из двух (новое в /opt ещё не в копии, или убранное).
+    Оба входа уже должны быть отфильтрованы до mirrorable-(suffix/ымена) набора;
+    сюда приходят полные множества → фильтруются внутри через mirrorable().
     """
-    prod, valid = set(prod_paths), set(valid_paths)
-    extra_in_prod = sorted(p for p in prod - valid if p.strip())
-    only_in_valid = sorted(p for p in valid - prod if p.strip())
+    return inventories_diverge_inner(set(prod_paths), set(valid_paths))
+
+
+def mirrorable_path(p):
+    s = str(p)
+    return (Path(s).suffix in {".py", ".js", ".html", ".svg", ".png", ".webp", ".md", ".java", ".sh",
+                               ".ps1", ".service", ".timer", ".desc", ".onnx", ".css"}
+            or s in {".gitignore", "requirements.txt", "home/requirements.txt",
+                     "tests/spoken_examples.txt", "config.example.toml", "ruff.toml",
+                     "alice_server/assets/SILERO_VAD_LICENSE", "downloads/version.json"})
+
+
+def inventories_diverge_inner(prod, valid):
+    prod_m = {p for p in prod if mirrorable_path(p)}
+    valid_m = {p for p in valid if mirrorable_path(p)}
+    extra_in_prod = sorted(p for p in prod_m - valid_m if str(p).strip())
+    only_in_valid = sorted(p for p in valid_m - prod_m if str(p).strip())
     diverged = bool(extra_in_prod) or bool(only_in_valid)
     sample = extra_in_prod[:5] + only_in_valid[:5]
     return diverged, sample

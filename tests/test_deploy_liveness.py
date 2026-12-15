@@ -103,6 +103,17 @@ class ValidationInventoryMath(unittest.TestCase):
         self.assertTrue(div)
         self.assertIn("tools/ghost.sh", sample)
 
+    def test_inventories_filter_mirrorable_skips_toml_ghost(self):
+        div_prod, _ = self.mod.inventories_diverge(
+            {"alice_server/app.py", "home/config.local.toml"}, {"alice_server/app.py"})
+        self.assertFalse(div_prod)
+
+    def test_inventories_unequal_after_filter_still_diverges_for_py(self):
+        div, sample = self.mod.inventories_diverge({"alice_server/app.py", "tests/new_drift.py"},
+                                                   {"alice_server/app.py"})
+        self.assertTrue(div)
+        self.assertIn("tests/new_drift.py", sample)
+
 
 if __name__ == "__main__":
     unittest.main()
