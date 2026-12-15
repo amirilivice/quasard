@@ -354,3 +354,18 @@ class SessionDeadlineTests(unittest.IsolatedAsyncioTestCase):
         emby.tv = SimpleNamespace(ensure_emby=AsyncMock(return_value=True))
         with self.assertRaises(TimeoutError):
             await emby.session(wake=True, deadline=_time.monotonic() - 1)
+
+class ActiveForLogTests(unittest.TestCase):
+    def test_active_for_corrupt_account_logs_and_returns_false(self):
+        import tempfile
+        from pathlib import Path
+
+        from alice_server.emby import Emby
+
+        emby = Emby.__new__(Emby)
+        with tempfile.TemporaryDirectory() as d:
+            bad = Path(d) / "account.json"
+            bad.write_text("not json")
+            emby.account = bad
+            with self.assertLogs(level="WARNING"):
+                self.assertFalse(emby.active_for("speaker"))

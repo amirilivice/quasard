@@ -153,30 +153,33 @@ def create_app(cfg: Config) -> HostPrefixMiddleware:
         conns = svc.connections.get(device_id) or set()
         if not conns:
             return {"status": "error", "error": "станция не подключена"}
-        sess = next(iter(conns))
-        action = body.get("action")
-        if action == "status":
-            return {"status": "ok", "player": svc.music.player_states.get(device_id) or {}}
-        if action in ("pause", "resume"):
-            method = svc.music.pause_directives if action == "pause" else svc.music.resume_directives
-            directives = await method(device_id, str(uuid.uuid4()))
-            if directives:
-                await sess.speak_directives(directives)
-            return {"status": "ok", "action": action}
-        if action is not None:
-            return {"status": "error", "error": "неизвестное действие"}
-        q = body.get("q", "")
-        session = await (svc.music.start_wave(device_id) if q in ("", "волна")
-                         else svc.music.start_search(device_id, q))
-        if session is None:
-            return {"status": "error", "error": "ничего не нашлось"}
-        track = await svc.music.step(device_id, 1)
-        if track is None:
-            return {"status": "error", "error": "пустая очередь"}
-        rid = str(uuid.uuid4())
-        directives = await svc.music.play_directives(device_id, rid, track)
-        await sess.speak_directives(directives)
-        return {"status": "ok", "track": f"{track.artists} — {track.title}", "queue": len(session.queue)}
+        try:
+            sess = next(iter(conns))
+            action = body.get("action")
+            if action == "status":
+                return {"status": "ok", "player": svc.music.player_states.get(device_id) or {}}
+            if action in ("pause", "resume"):
+                method = svc.music.pause_directives if action == "pause" else svc.music.resume_directives
+                directives = await method(device_id, str(uuid.uuid4()))
+                if directives:
+                    await sess.speak_directives(directives)
+                return {"status": "ok", "action": action}
+            if action is not None:
+                return {"status": "error", "error": "неизвестное действие"}
+            q = body.get("q", "")
+            session = await (svc.music.start_wave(device_id) if q in ("", "волна")
+                             else svc.music.start_search(device_id, q))
+            if session is None:
+                return {"status": "error", "error": "ничего не нашлось"}
+            track = await svc.music.step(device_id, 1)
+            if track is None:
+                return {"status": "error", "error": "пустая очередь"}
+            rid = str(uuid.uuid4())
+            directives = await svc.music.play_directives(device_id, rid, track)
+            await sess.speak_directives(directives)
+            return {"status": "ok", "track": f"{track.artists} — {track.title}", "queue": len(session.queue)}
+        except Exception as exc:
+            return {"status": "error", "error": "ошибка музыки: " + type(exc).__name__}
 
     from .assistant_panel import router as assistant_router
     app.include_router(assistant_router(svc.assistant))

@@ -310,6 +310,17 @@ class CallbackWiringTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.stand = Stand(self)
 
+    async def test_next_track_failure_speaks_instead_of_silent_stop(self):
+        from alice_server.music import GET_NEXT
+
+        session = self.stand.session("st-a")
+        self.stand.music.sessions["st-a"] = SimpleNamespace()
+        self.stand.music.step = AsyncMock(side_effect=RuntimeError("zgpd down"))
+        await session._on_server_action(
+            {"messageId": "m-9"}, {"header": {"request_id": "r-9", "sequence_number": 1}},
+            {"name": GET_NEXT, "payload": {}})
+        self.assertIn("Не получилось включить следующий трек.", str(session.sent))
+
     async def test_on_started_payload_ties_attempt(self):
         session = self.stand.session("st-a")
         await session._on_server_action(

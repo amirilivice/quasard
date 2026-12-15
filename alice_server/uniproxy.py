@@ -883,6 +883,7 @@ class UniproxySession:
         name = event.get("name") or ""
         log.info("server_action от станции: %s", name)
         directives: list[dict] = []
+        speech = ""
         m = self.svc.music
         try:
             if name == music.CB_PREFIX + "on_failed":
@@ -909,7 +910,9 @@ class UniproxySession:
                         directives = await m.play_directives(self.device_id, request_id, track)
         except Exception:
             log.exception("Ошибка обработки server_action %s", name)
-        await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, "", speech="",
+            if name in (music.GET_NEXT, "music_thin_client_recovery", music.CB_PREFIX + "on_failed"):
+                speech = "Не получилось включить следующий трек."
+        await self.send_json(P.vins_response(ref, request_id, self.session_id, seq, "", speech=speech,
                                              directives=directives))
 
     async def _respond_empty(self, ref: str, payload: dict) -> None:

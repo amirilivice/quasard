@@ -430,6 +430,15 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             result = await self.endpoint("start_listening")("station")
         self.assertEqual(result["status"], "error")
 
+    async def test_music_now_failure_returns_error_not_raise(self):
+        self.svc.music = SimpleNamespace(
+            start_wave=AsyncMock(side_effect=RuntimeError("zgpd down")),
+            player_states={})
+        sess = Mock(speak_directives=AsyncMock())
+        self.svc.connections["station"] = {sess}
+        result = await self.endpoint("music_now")("station", {})
+        self.assertEqual(result["status"], "error")
+
     async def test_listen_waits_for_frames_after_header(self):
         session = self.connect()
         request = voice_request("new", samples=0)

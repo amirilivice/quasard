@@ -85,7 +85,8 @@ class Emby:
     def active_for(self, device: str) -> bool:
         try:
             return device in json.loads(self.account.read_text()).get("voice_devices", [])
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            log.warning("Emby account не читается (active_for): %r", exc)
             return False
 
     def target(self, device: str, enabled: bool):
