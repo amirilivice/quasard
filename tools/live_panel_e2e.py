@@ -242,6 +242,43 @@ def main():
                             con.execute("DELETE FROM items WHERE id IN (" + marks + ")")
             except Exception:
                 pass
+        rem_before = set()
+        try:
+            rem_before = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "напомни мне через 30 минут r58probe купить хлеб"}, timeout=45)
+            ans_r = body.get("answer") or ""
+            rem_created = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()} - rem_before
+            rem_kinds = []
+            for jid in rem_created:
+                row_k = con.execute("SELECT kind FROM jobs WHERE id=?", (jid,)).fetchone()
+                if row_k:
+                    rem_kinds.append(row_k[0])
+            check("live reminder set via chat", st == 200 and "reminder" in rem_kinds,
+                  "status=" + str(st) + " new_jobs=" + str(len(rem_created)) + " ans=" + ans_r[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "покажи напоминания"}, timeout=45)
+            ans_rl = body.get("answer") or ""
+            check("live reminder list read-back", st == 200 and "r58probe" in ans_rl.lower(),
+                  "status=" + str(st) + " ans=" + ans_rl[:80])
+            if rem_created:
+                marks = ",".join(str(int(i)) for i in rem_created)
+                with con:
+                    con.execute("DELETE FROM outbox WHERE job_id IN (" + marks + ")")
+                    con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
+            rem_final = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            check("reminder jobs cleaned to snapshot", rem_final == rem_before)
+        except Exception as e:
+            check("live reminder via chat", False, type(e).__name__)
+            try:
+                if rem_before:
+                    now_rem = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+                    extra = now_rem - rem_before
+                    if extra:
+                        marks = ",".join(str(int(i)) for i in extra)
+                        with con:
+                            con.execute("DELETE FROM outbox WHERE job_id IN (" + marks + ")")
+                            con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
+            except Exception:
+                pass
         try:
             import asyncio
             from alice_server import command_plan
