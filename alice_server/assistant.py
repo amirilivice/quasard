@@ -565,7 +565,7 @@ class Assistant:
         if not steps:
             return Reply("Не распознала действия. Сценарий понимает телевизор, музыку, пылесос и лоток.", True)
         self.store.set_context(device, pending="scenario_draft", name=name, steps=steps,
-                              dialog=dialog, text=steps_text)
+                              dialog=dialog, ts=time.time(), text=steps_text)
         return Reply(self._scenario_view(name, steps), True)
 
     @staticmethod
@@ -589,6 +589,9 @@ class Assistant:
                 self.store.set_context(device)
                 return Reply("Черновик из другого разговора — скажи заново: «собери сценарий <имя>: <действия>».", True)
             return None
+        if not (isinstance(ctx.get("ts"), (int, float)) and 0 <= time.time() - ctx["ts"] < TASK_REPLY_TTL):
+            self.store.set_context(device)
+            return Reply("Черновик из прошлого разговора устарел — собери сценарий заново.", True)
         if SCENARIO_CANCEL_RE.fullmatch(t):
             self.store.set_context(device)
             return Reply("Черновик отменён. Сохранённые сценарии не тронуты.")
@@ -610,7 +613,7 @@ class Assistant:
             steps[idx[0]]["delay_s"] = int(sec)
             name = ctx.get("name", "")
             self.store.set_context(device, pending="scenario_draft", name=name, steps=steps,
-                                   dialog=ctx.get("dialog"), text=ctx.get("text", ""))
+                                   dialog=ctx.get("dialog"), ts=time.time(), text=ctx.get("text", ""))
             return Reply(self._scenario_view(name, steps), True)
         if len(idx) > 1:
             return Reply("В черновике несколько шагов с задержкой — собери сценарий заново, указав время для каждого.", True)
@@ -824,7 +827,7 @@ class Assistant:
             self.store.enqueue(device, " ".join(lines))
             self.log_event(device, "consumables", " ".join(lines))
 
-    def select_job(self, device, text, kinds=None):
+    def select_job(self, device, text, kinds=None, dialog=None):
         jobs = self.store.jobs(device, kinds)
         matched = [j for j in jobs if normal(j["label"]) in text and j["label"] not in ("таймер", "будильник")]
         if len(matched) == 1:
@@ -838,7 +841,7 @@ class Assistant:
                 return current, None
         if not jobs:
             return None, Reply("Подходящих активных заданий нет.")
-        self.store.set_context(device, pending="job_choice", ids=[j["id"] for j in jobs], original=text)
+        self.store.set_context(device, pending="job_choice", ids=[j["id"] for j in jobs], original=text, dialog=dialog, ts=time.time())
         return None, Reply("Какое задание? " + "; ".join(f"{i + 1}: {j['label']}" for i, j in enumerate(jobs)), True)
 
     async def _episode_choice_trigger(self, device, t, dialog):
@@ -855,7 +858,7 @@ class Assistant:
         if len(candidates) != 1 or candidates[0].get("Type") != "Series":
             return None
         self.store.set_context(device, pending="emby_episode", title=candidates[0]["Name"],
-                               item_id=candidates[0].get("Id", ""), dialog=dialog)
+                               item_id=candidates[0].get("Id", ""), dialog=dialog, ts=time.time())
         return Reply("Какой сезон и серия?", True)
 
     def _episode_pair(self, n):
@@ -883,6 +886,9 @@ class Assistant:
 
     async def _episode_choice_reply(self, device, t, n, ctx, dialog):
         if dialog is not None and ctx.get("dialog") and ctx.get("dialog") != dialog:
+            self.store.set_context(device)
+            return Reply("Вопрос из прошлого разговора устарел — повтори: «хочу посмотреть <название>».", True)
+        if not (isinstance(ctx.get("ts"), (int, float)) and 0 <= time.time() - ctx["ts"] < media_choices.TTL):
             self.store.set_context(device)
             return Reply("Вопрос из прошлого разговора устарел — повтори: «хочу посмотреть <название>».", True)
         # A previous title selection cannot turn a fresh full command with
@@ -1031,6 +1037,10 @@ class Assistant:
             # Offers from older versions lack the dialog and list fingerprint.
             self.store.set_context(device)
             ctx = {}
+        if ctx.get("pending") == "job_choice":
+            if ctx.get("dialog") != dialog or not (isinstance(ctx.get("ts"), (int, float)) and 0 <= time.time() - ctx["ts"] < TASK_REPLY_TTL):
+                self.store.set_context(device)
+                ctx = {}
         if ctx.get("pending") == "job_choice":
             m = re.fullmatch(r"(?:номер |вариант )?(\d+)(?: вариант)?", n)
             job = self.store.job(ctx["ids"][int(m[1]) - 1], device) if m and 0 < int(m[1]) <= len(ctx["ids"]) else None
@@ -1552,7 +1562,7 @@ class Assistant:
         management = timer_words and "таймер" not in t and (re.match(r"(?:сколько|что осталось|осталось|продли|добавь|увеличь|сократи|пауза|приостанови|поставь на паузу|продолжи|возобнови|отмени|удали|выключи|останови)", t) or "на паузу" in t)
         if management:
             kinds = ("alarm",) if "будильник" in t else ("reminder", "condition") if "напоминани" in t else None
-            job, clarification = self.select_job(device, t, kinds)
+            job, clarification = self.select_job(device, t, kinds, dialog=dialog)
             if clarification:
                 return clarification
             def selected(response):

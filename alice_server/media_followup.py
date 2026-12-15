@@ -7,7 +7,7 @@ import time
 from . import media_choices
 from .emby_commands import Command, DENY_RE, current_video, match, normal, spoken_numbers
 
-TTL = 600
+TTL = 120
 
 
 @dataclass(frozen=True)

@@ -331,6 +331,45 @@ class WantPlayE2ETests(unittest.IsolatedAsyncioTestCase):
         reply = await self.emby.execute(cmd, "speaker")
         self.assertIn("Не удалось выполнить команду на телевизоре", reply)
 
+    async def test_episode_choice_stale_context_is_spoken_and_cleared(self):
+        import time as _time
+
+        store = self.fixture.a.store
+        store.set_context("speaker", pending="emby_episode", title="Клиника", item_id="x",
+                          dialog="A", ts=_time.time() - 3600)
+        ctx = store.context("speaker")
+        reply = await self.fixture.a._episode_choice_reply(
+            "speaker", "1 сезон 2 серия", "1 сезон 2 серия", ctx, "A")
+        self.assertIn("устарел", reply.text)
+        self.assertEqual(store.context("speaker"), {})
+
+    def test_scenario_draft_stale_context_is_spoken_and_cleared(self):
+        import time as _time
+
+        store = self.fixture.a.store
+        store.set_context("speaker", pending="scenario_draft", name="Вечер", steps=[],
+                          dialog="A", ts=_time.time() - 3600)
+        ctx = store.context("speaker")
+        reply = self.fixture.a._scenario_draft_command("speaker", "сохрани сценарий", ctx, "A")
+        self.assertIn("устарел", reply.text)
+        self.assertEqual(store.context("speaker"), {})
+
+    async def test_job_choice_cross_dialog_does_not_replay(self):
+        import time as _time
+
+        store = self.fixture.a.store
+        jid = store.add_job("speaker", "timer", "Чай", _time.time() + 600, {})
+        store.set_context("speaker", pending="job_choice", ids=[jid],
+                          original="пауза таймер чай", dialog="A", ts=_time.time())
+        await self.fixture.a.handle("speaker", "второй", dialog="B")
+        self.assertEqual(store.job(jid, "speaker")["status"], "active")
+        self.assertNotEqual(store.context("speaker").get("pending"), "job_choice")
+
+    def test_media_followup_ttl_is_two_minutes(self):
+        from alice_server import media_followup
+
+        self.assertEqual(media_followup.TTL, 120)
+
 if __name__ == "__main__":
     unittest.main()
 
