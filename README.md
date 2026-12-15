@@ -657,3 +657,7 @@ kolonka-bridge (uvicorn запускается модулем; путь `.py` н
 - Журнал systemd ограничен drop-in лимитом `SystemMaxUse=1G` (зеркало: `tools/units/journald-kolonka-size.conf`, установлен в `/etc/systemd/journald.conf.d/kolonka-size.conf`).
 - Гард лайвнеса ловит восемь классов сбоев, включая `DISK_PRESSURE`: заполнение `/opt/kolonka` и `/srv/backups` выше 90% (строка `disk:` печатается в каждом запуске).
 - Живая проверка панели: `tools/live_panel_e2e.py` — ручной зонд на развёрнутый мост (логин временной учётной записью, music/queue ask, полная вычистка следов). Запуск только с `KOLONKA_LIVE_E2E=1` на сервере; без флага инструмент отказывается. Не часть pytest.
+
+## Сборка Android APK
+
+Полное дерево приложения живёт в стендовом каталоге `/devel/tmp/r98-12-nav/android` (в репозитории трекается только генерируемый `HelpContent.java`). Воспроизводимая сборка: `bash tools/build_android_apk.sh` — синхронизирует HelpContent из репозитория в дерево, берёт версию из `downloads/version.json`, собирает на `/opt/android-sdk` (build-tools 36), подписывает release-ключом дерева и сверяет SHA-256 сертификата с архивным APK той же версии. Артефакт остаётся в дереве; деплой в `downloads/` и бамп `version.json` — отдельный ручной шаг релиза.
