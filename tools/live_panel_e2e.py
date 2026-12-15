@@ -212,6 +212,36 @@ def main():
                             con.execute("DELETE FROM items WHERE id IN (" + marks + ")")
             except Exception:
                 pass
+        todo_before = set()
+        try:
+            todo_before = {r[0] for r in con.execute("SELECT id FROM items").fetchall()}
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "добавь дело r57probe купить хлеб"}, timeout=45)
+            ans_td = body.get("answer") or ""
+            todo_created = {r[0] for r in con.execute("SELECT id FROM items").fetchall()} - todo_before
+            check("live todo add via chat", st == 200 and len(todo_created) >= 1,
+                  "status=" + str(st) + " new_items=" + str(len(todo_created)) + " ans=" + ans_td[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "мои дела"}, timeout=45)
+            ans_tl = body.get("answer") or ""
+            check("live todo list read-back", st == 200 and "r57probe" in ans_tl.lower(),
+                  "status=" + str(st) + " ans=" + ans_tl[:80])
+            if todo_created:
+                marks = ",".join(str(int(i)) for i in todo_created)
+                with con:
+                    con.execute("DELETE FROM items WHERE id IN (" + marks + ")")
+            todo_final = {r[0] for r in con.execute("SELECT id FROM items").fetchall()}
+            check("todo items cleaned to snapshot", todo_final == todo_before)
+        except Exception as e:
+            check("live todo via chat", False, type(e).__name__)
+            try:
+                if todo_before:
+                    now_todo = {r[0] for r in con.execute("SELECT id FROM items").fetchall()}
+                    extra = now_todo - todo_before
+                    if extra:
+                        marks = ",".join(str(int(i)) for i in extra)
+                        with con:
+                            con.execute("DELETE FROM items WHERE id IN (" + marks + ")")
+            except Exception:
+                pass
         try:
             import asyncio
             from alice_server import command_plan
