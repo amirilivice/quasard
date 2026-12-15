@@ -32,6 +32,7 @@ ROOT = Path("/opt/kolonka")
 # о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.
 VALIDATION_PATH = Path("/devel/kolonka-validation-20261207")
 DB_PATH = ROOT / "data" / "assistant.sqlite3"
+FORK_REF = "fork/improve/hygiene-20261214"
 LE_KOLONKA_CERT = Path("/etc/letsencrypt/live/kolonka.ssh24.ru/fullchain.pem")
 CERT_LIMIT_DAYS = 30
 DISK_PATHS = ["/opt/kolonka", "/srv/backups"]
@@ -260,6 +261,21 @@ def cert_days_left(path=LE_KOLONKA_CERT):
         return None
 
 
+def unpushed_over(count):
+    """Чистый порог: локальные коммиты вне форка - риск потери единственной копии."""
+    return count is not None and count > 0
+
+
+def unpushed_count():
+    """Коммитов HEAD сверх tracking-ref форка; None при любой ошибке git."""
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "rev-list", "--count", FORK_REF + "..HEAD"],
+                           capture_output=True, text=True, timeout=10)
+        return int(out.stdout.strip()) if out.returncode == 0 else None
+    except Exception:
+        return None
+
+
 def bridge_serving(timeout: float = 3.0):
     """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
 
@@ -387,6 +403,8 @@ def main():
     rows.append("db: integrity=" + ("ok" if db_ok else "BAD " + ";".join(db_sample)))
     cert_days = cert_days_left()
     rows.append("cert: kolonka.ssh24.ru " + (str(cert_days) + "d" if cert_days is not None else "unknown") + " (limit " + str(CERT_LIMIT_DAYS) + "d)")
+    unpushed_n = unpushed_count()
+    rows.append("git: unpushed=" + (str(unpushed_n) if unpushed_n is not None else "unknown"))
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -431,6 +449,9 @@ def main():
         return 1
     if cert_expiring(cert_days):
         print("\nCERT_EXPIRY: до истечения сертификата kolonka.ssh24.ru меньше " + str(CERT_LIMIT_DAYS) + " суток (осталось " + str(cert_days) + "): проверь certbot.timer")
+        return 1
+    if unpushed_over(unpushed_n):
+        print("\nUNPUSHED: локальных коммитов нет на форке (" + str(unpushed_n) + "): git push fork HEAD:improve/hygiene-20261214")
         return 1
     if over:
         print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "%:")

@@ -236,6 +236,23 @@ class CertExpiryLogic(unittest.TestCase):
         self.assertFalse(self.mod.cert_expiring(None))
 
 
+class UnpushedLogic(unittest.TestCase):
+    """Чистый порог незапушенности: любой коммит вне форка - алерт."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def test_positive_count_flagged(self):
+        self.assertTrue(self.mod.unpushed_over(1))
+        self.assertTrue(self.mod.unpushed_over(27))
+
+    def test_zero_not_flagged(self):
+        self.assertFalse(self.mod.unpushed_over(0))
+
+    def test_unknown_not_flagged(self):
+        self.assertFalse(self.mod.unpushed_over(None))
+
+
 class ParseUnitsProbe(unittest.TestCase):
     def setUp(self):
         self.mod = _load()
