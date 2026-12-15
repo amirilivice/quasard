@@ -356,6 +356,16 @@ class RootEnvTests(unittest.TestCase):
         self.assertEqual(str(mod.ROOT), "/tmp/kolonka-elsewhere")
 
 
+class CertWebrootTests(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+
+    def test_webroot_missing_detected(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertTrue(self.mod.webroot_missing(str(Path(d) / "nope")))
+            self.assertFalse(self.mod.webroot_missing(d))
+
+
 class ApkDriftTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load()

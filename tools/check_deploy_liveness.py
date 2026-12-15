@@ -306,6 +306,9 @@ def cert_expiring(days_left, limit=CERT_LIMIT_DAYS):
     return days_left is not None and days_left < limit
 
 
+def webroot_missing(path="/var/www/letsencrypt"):
+    return not Path(path).is_dir()
+
 def cert_days_left(path=LE_KOLONKA_CERT):
     """Дней до notAfter сертификата через stdlib ssl decode; None при любой ошибке."""
     try:
@@ -486,7 +489,8 @@ def main():
     db_ok, db_sample = db_integrity()
     rows.append("db: integrity=" + ("ok" if db_ok else "BAD " + ";".join(db_sample)))
     cert_days = cert_days_left()
-    rows.append("cert: kolonka.ssh24.ru " + (str(cert_days) + "d" if cert_days is not None else "unknown") + " (limit " + str(CERT_LIMIT_DAYS) + "d)")
+    webroot_gone = webroot_missing()
+    rows.append("cert: kolonka.ssh24.ru " + (str(cert_days) + "d" if cert_days is not None else "unknown") + " (limit " + str(CERT_LIMIT_DAYS) + "d)" + (" webroot=MISSING" if webroot_gone else ""))
     unpushed_n = unpushed_count()
     rows.append("git: unpushed=" + (str(unpushed_n) if unpushed_n is not None else "unknown"))
     backup_age_h = newest_snapshot_age_hours()
@@ -536,6 +540,9 @@ def main():
         print("\nDB_INTEGRITY: проверка целостности БД не пройдена (integrity_check / foreign_key_check):")
         for item in db_sample:
             print(f"  {item}")
+        return 1
+    if webroot_gone:
+        print("\nCERT_WEBROOT: каталог /var/www/letsencrypt отсутствует — webroot-renewal сертификата упадёт: mkdir -p /var/www/letsencrypt")
         return 1
     if cert_expiring(cert_days):
         print("\nCERT_EXPIRY: до истечения сертификата kolonka.ssh24.ru меньше " + str(CERT_LIMIT_DAYS) + " суток (осталось " + str(cert_days) + "): проверь certbot.timer")
