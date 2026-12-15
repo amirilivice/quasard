@@ -37,7 +37,8 @@ def call(opener, method, path, body=None, origin=True, timeout=10):
     headers = {"Content-Type": "application/json"}
     if origin:
         headers["Origin"] = BASE
-    req = urllib.request.Request(BASE + path, data=data, headers=headers, method=method)
+    url = path if path.startswith(("http://", "https://")) else BASE + path
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
     try:
         with opener.open(req, timeout=timeout) as resp:
             return resp.status, json.loads(resp.read().decode() or "{}")
