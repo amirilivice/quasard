@@ -370,6 +370,38 @@ class WantPlayE2ETests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(media_followup.TTL, 120)
 
+
+    def test_quoted_title_with_and_music_still_plays(self):
+        cmd = match("включи «Ночь и радио»", active=True)
+        self.assertIsNotNone(cmd)
+        self.assertEqual(cmd.action, "play")
+
+    def test_film_song_title_find_strips_film_kind(self):
+        cmd = match("найди фильм Песня моря")
+        self.assertIsNotNone(cmd)
+        self.assertEqual((cmd.action, cmd.kind), ("find", "Movie"))
+        self.assertIn("песня", cmd.title)
+
+    async def test_on_timeout_reports_tv_state(self):
+        import asyncio as _asyncio
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+
+        from alice_server.emby import Emby
+        from alice_server.emby_commands import Command
+
+        emby = Emby.__new__(Emby)
+        emby._command_lock = _asyncio.Lock()
+
+        async def _timeout_session(wake=False, deadline=None):
+            raise TimeoutError()
+
+        emby.session = _timeout_session
+        emby.tv = SimpleNamespace(power_state=AsyncMock(return_value="on"))
+        reply = await emby.execute(Command("on"), "speaker")
+        self.assertIn("Телевизор включён, но Emby не открылся", reply)
+        self.assertIn("превышено время ожидания", reply)
+
 if __name__ == "__main__":
     unittest.main()
 

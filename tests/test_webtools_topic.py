@@ -15,5 +15,10 @@ class TopicReplyTests(unittest.TestCase):
         self.assertTrue(topic_reply("ещё про войну"))
 
 
+
+    def test_bare_with_trailing_punctuation_and_please(self):
+        self.assertFalse(topic_reply("дальше!!! пожалуйста."))
+        self.assertFalse(topic_reply("ещё пожалуйста!"))
+
 if __name__ == "__main__":
     unittest.main()

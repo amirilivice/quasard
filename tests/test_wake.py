@@ -42,3 +42,12 @@ class WakeEnvGuardTests(unittest.TestCase):
     def test_cancel_token_with_punctuation_anywhere(self):
         self.assertEqual(wake_listener.control_for("ну заткнись!"), "cancel")
         self.assertEqual(wake_listener.control_for("заткнись, пожалуйста"), "cancel")
+
+class WakeWiringTests(unittest.TestCase):
+    def test_flush_path_processes_hypothesis(self):
+        from pathlib import Path
+
+        src = Path(wake_listener.__file__).read_text(encoding="utf-8")
+        self.assertIn("await process(text)", src)
+        self.assertEqual(src.count("create_task(_run_cancel())"), 1)
+        self.assertNotIn("to_thread(send_cancel, dev))", src)

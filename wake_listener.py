@@ -219,10 +219,6 @@ async def main() -> None:
         job = asyncio.create_task(_run_cancel())
         jobs.add(job)
         job.add_done_callback(jobs.discard)
-        last_fire = time.monotonic()
-        job = asyncio.create_task(asyncio.to_thread(send_cancel, dev))
-        jobs.add(job)
-        job.add_done_callback(jobs.discard)
 
     while True:
         try:
@@ -236,6 +232,7 @@ async def main() -> None:
                 try:
                     text = (json.loads(rec.FinalResult()).get("text") or "").lower()
                     rec.Reset()
+                    await process(text)
                 except Exception:
                     log.warning("Vosk flush упал, recognizer сброшен", exc_info=True)
                     try:

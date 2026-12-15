@@ -236,11 +236,11 @@ def match_music(text: str) -> tuple[str, str] | None:
     is_rating = len(words) <= 6 and words[0] not in ("что", "кто", "почему", "как", "какая", "какой", "какие") \
         and "тебе" not in words and not text.strip().endswith("?")
     if re.fullmatch(r"(поставь )?дизлайк|дизлайкни|убери (эту песню|этот трек)|не надо такое", t) or \
-            (is_rating and re.search(r"\bне (нравится|понравилось|нравятся)\b", t) and not (re.search(r"\b(фильм\w*|сериал\w*|телевизор\w*|кино)\b", t) and not re.search(r"\b(песня|песенка|трек|саундтрек|музыка)\b", t))):
+            (is_rating and re.search(r"\bне (нравится|понравилось|нравятся)\b", t) and not (re.search(r"\b(фильм\w*|сериал\w*|телевизор\w*|кино)\b", t) and not re.search(r"\b(песн\w*|трек\w*|саундтрек\w*|музык\w*)\b", t))):
         return "dislike", ""
     if re.fullmatch(r"(поставь )?лайк|лайкни|добавь в (любимые|избранное|понравившиеся|мне нравится)|"
                     r"(классная|крутая|отличная) (песня|музыка|песенка)", t) or \
-            (is_rating and re.search(r"\b(нравится|понравилось|нравятся)\b", t) and not (re.search(r"\b(фильм\w*|сериал\w*|телевизор\w*|кино)\b", t) and not re.search(r"\b(песня|песенка|трек|саундтрек|музыка)\b", t))):
+            (is_rating and re.search(r"\b(нравится|понравилось|нравятся)\b", t) and not (re.search(r"\b(фильм\w*|сериал\w*|телевизор\w*|кино)\b", t) and not re.search(r"\b(песн\w*|трек\w*|саундтрек\w*|музык\w*)\b", t))):
         return "like", ""
     if re.fullmatch(r"(дальше|следующий( трек)?|следующую( песню)?|следующая( песня)?|переключи( трек| песню)?|"
                     r"другую( песню)?|пропусти|включи следующ\w+( трек| песню)?|некст)( пожалуйста)?", t):
@@ -303,7 +303,9 @@ def match_music(text: str) -> tuple[str, str] | None:
         _guard_q = query
         if not m.group(3):
             _mods = {"новый", "новая", "новое", "старый", "старая", "старое", "мой", "моя", "мое", "мои",
-                     "мне", "весь", "вся", "все", "этот", "эта", "это", "тот", "та", "те"}
+                     "мне", "весь", "вся", "все", "этот", "эта", "это", "тот", "та", "те",
+                     "самый", "самая", "самое", "самые", "мою", "моего", "моей", "меня",
+                     "твой", "твоя", "твое", "свой", "своя", "свое"}
             _toks = _guard_q.split()
             _strip_n = 0
             while _toks and _toks[0].lower() in _mods and _strip_n < 2:
@@ -312,6 +314,8 @@ def match_music(text: str) -> tuple[str, str] | None:
             _guard_q = " ".join(_toks)
         if not m.group(3) and re.fullmatch(r"(помодоро|пылесос\w*|робот\w*|сценари\w*|напоминани\w*|уборк\w*|лоток|фильм\w*|сериал\w*|субтитр\w*)\b.*", _guard_q):
             return None
-        if query and (m.group(3) or not re.fullmatch(r"(свет|блютуз|bluetooth|телевизор|будильник|таймер|все таймеры)\b.*", query)):
+        if query.startswith("на паузу") and "таймер" in query:
+            return None
+        if query and (m.group(3) or not re.fullmatch(r"(свет|блютуз|bluetooth|телевизор|будильник|таймер|все таймеры)\b.*", _guard_q)):
             return "search", query
     return None

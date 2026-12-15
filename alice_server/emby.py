@@ -847,14 +847,14 @@ class Emby:
             if command.action == "on":
                 try:
                     await self.session(wake=True, deadline=time.monotonic() + PLAY_VOICE_LIMIT_S)
-                except RuntimeError as exc:
+                except (RuntimeError, TimeoutError) as exc:
                     try:
                         state = await self.tv.power_state()
                     except Exception:
                         state = None
                     if state == "on":
-                        return f"Телевизор включён, но Emby не открылся: {exc}"
-                    return f"Emby не открылся: {exc}"
+                        return f"Телевизор включён, но Emby не открылся: {str(exc) or 'превышено время ожидания'}"
+                    return f"Emby не открылся: {str(exc) or 'превышено время ожидания'}"
                 self.target(device, True)
                 return "Телевизор включён. Emby открыт."
             if command.action == "off":

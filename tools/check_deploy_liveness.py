@@ -72,7 +72,7 @@ def unit_mirror_drift(root, etc_path):
         elif p.is_file():
             if not live.is_file() or live.read_bytes() != p.read_bytes():
                 drift.append(p.name)
-    for p in sorted(Path(etc_path).glob("kolonka-*.service")):
+    for p in sorted(Path(etc_path).glob("kolonka-*.service")) + sorted(Path(etc_path).glob("kolonka-*.timer")):
         if not (mirror / p.name).exists():
             drift.append(p.name + " (not mirrored)")
     return drift
@@ -85,6 +85,8 @@ def apk_drift(root):
         version = json.loads((base / "version.json").read_text(encoding="utf-8")).get("version_name", "")
     except Exception:
         return "version.json unreadable"
+    if not version:
+        return "version.json: empty version_name"
     archive = base / "archive" / f"kolonka-{version}.apk"
     deployed = base / "kolonka-panel.apk"
     if not archive.is_file():

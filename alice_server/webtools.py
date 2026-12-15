@@ -587,7 +587,10 @@ def prefer_search(assistant, device, text: str) -> bool:
 
 def topic_reply(text: str) -> bool:
     """Only an otherwise unhandled topic may complete the one-shot voice prompt."""
-    bare = re.sub(r"[\s,.!?]+$", "", re.sub(r"\s+", " ", text.strip().lower().replace("ё", "е")).removesuffix(" пожалуйста")).strip()
+    bare = re.sub(r"\s+", " ", text.strip().lower().replace("ё", "е"))
+    bare = re.sub(r"[\s,.!?]+$", "", bare)
+    bare = re.sub(r"[\s,.!?]+$", "", bare.removesuffix(" пожалуйста")).strip()
+    bare = re.sub(r"[\s,.!?]+$", "", bare).strip()
     if bare in ("еще", "дальше", "назад", "пауза", "продолжи"):
         return False
     return bool(text.strip() and not _search_plan(text)[0] and not _FORBID_WEB.search(text)

@@ -341,6 +341,11 @@ class UnitMirrorDriftTests(unittest.TestCase):
         self.assertTrue(any("kolonka-z.service" in d for d in drift))
 
 
+    def test_unmirrored_live_timer_detected(self):
+        (self.etc / "kolonka-x.timer").write_text("[Timer]\n")
+        drift = self.mod.unit_mirror_drift(self.root, self.etc)
+        self.assertTrue(any("kolonka-x.timer" in d for d in drift))
+
 class ApkDriftTests(unittest.TestCase):
     def setUp(self):
         self.mod = _load()

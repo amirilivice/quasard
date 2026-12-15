@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import asyncio
 import hashlib
 import hmac
 import json
@@ -1029,10 +1028,12 @@ def router(assistant):
             can_plan = False
         elif routed is not None and routed.kind == "queue":
             reply = intents.IntentResult(_station_queue(assistant, device))
+            assistant.store.set_setting(device, "last_domain", "music")
             can_plan = False
         elif routed is not None and routed.kind in ("", "end", "reset", "music"):
             # Тот же встроенный маршрут, что у колонки: панель не уводит в LLM.
             reply = routed
+            assistant.store.set_setting(device, "last_domain", "music" if routed.kind == "music" else "")
             web = False
             can_plan = False
         else:

@@ -110,3 +110,10 @@ def test_what_and_pause_object_forms():
     assert intents.match_music("что играет сейчас") == ("what", "")
     assert intents.match_music("поставь на паузу музыку") == ("pause", "")
     assert intents.match_music("что играет дальше") != ("what", "")
+
+def test_modifier_prefixed_second_guard_and_pause_timer():
+    assert intents.match_music("включи новый таймер") is None
+    assert intents.match_music("включи мой свет") is None
+    assert intents.match_music("включи самый новый пылесос") is None
+    assert intents.match_music("поставь на паузу таймер") is None
+    assert intents.match_music("мне нравятся песни из фильма Дюна") == ("like", "")

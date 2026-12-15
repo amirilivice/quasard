@@ -460,6 +460,13 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["answer"], "второй ответ")
 
+    async def test_ask_routed_music_resets_last_domain(self):
+        await self.pair()
+        self.a.store.set_setting(self.device(), "last_domain", "conversation")
+        r = await self.client.post("/assistant/ask", json={"text": "включи музыку"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(self.a.store.setting(self.device(), "last_domain", ""), "music")
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")
