@@ -51,6 +51,14 @@ class DeployLivenessGit(unittest.TestCase):
         self.assertEqual(count, 0)
         self.assertEqual(sample, [])
 
+    def test_bridge_files_watches_imported_behavior_modules(self):
+        needed = {"alice_server/app.py", "alice_server/assistant_panel.py",
+                  "alice_server/intents.py", "alice_server/assistant.py",
+                  "alice_server/uniproxy.py"}
+        self.assertTrue(needed <= set(self.mod.BRIDGE_FILES),
+                        "BRIDGE_FILES must flag restart for every module whose post-start "
+                        "edit is NOT live in the running bridge (intents.route parity included)")
+
 
 class DeployLivenessFresh(unittest.TestCase):
     """Положительный путь STALE (filemtime > старта процесса) — чистая функция, не прод."""

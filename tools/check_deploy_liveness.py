@@ -19,7 +19,12 @@ import time
 from pathlib import Path
 
 ROOT = Path("/opt/kolonka")
-BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py"]
+# Модули, правка которых ТРЕБУЕТ рестарта bridge (импортируются при старте uvicorn):
+# панельная route()/паритет intents + handle/conversation + реальный процесс, web-static
+# НЕ входит — раздаётся с диска на каждый запрос и не требует рестарта процесса.
+BRIDGE_FILES = ["alice_server/app.py", "alice_server/assistant_panel.py",
+                "alice_server/intents.py", "alice_server/assistant.py",
+                "alice_server/uniproxy.py"]
 
 
 def svc_field(unit, field):
