@@ -489,6 +489,8 @@ def respond(assistant, device, text, t, dialog, prior, now, ttl):
                 if all(word in _NUMBERS or word.isdecimal() or word in ("номер", "вариант", "а", "не", "только", "или")
                        for word in words):
                     return Reply(_REFUSE)
+            if t in ("пауза", "дальше", "назад", "продолжи", "еще", "ещё"):
+                return Reply(_REFUSE)
             return None
         elif not explicit and _ordinal(_target(req.target)) is None:
             return None

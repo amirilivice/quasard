@@ -170,6 +170,13 @@ class TimerControls(unittest.IsolatedAsyncioTestCase):
             await self.say("Первый")
             self.assertEqual(self.fx.jobs(), before, boundary)
 
+    async def test_bare_transport_in_timer_choice_refuses(self):
+        await self.say("Отмени таймер")
+        before = self.fx.jobs()
+        answer = await self.say("пауза")
+        self.assertIn("Таймеры не меняла", answer)
+        self.assertEqual(self.fx.jobs(), before)
+
     async def test_concurrent_edit_never_redirects_a_pending_number(self):
         for mutation in ({"label": "кофе"}, {"due": self.now + 400}, {"status": "cancelled"}):
             await self.say("Отмени таймер")
