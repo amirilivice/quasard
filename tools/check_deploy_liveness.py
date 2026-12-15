@@ -13,6 +13,8 @@
 """
 import argparse
 import hashlib
+import datetime
+import ssl
 import shutil
 import sqlite3
 import json
@@ -30,6 +32,8 @@ ROOT = Path("/opt/kolonka")
 # о них → тесты гоняются против уже разошедшегося кода. Guard: проверка инвентаря.
 VALIDATION_PATH = Path("/devel/kolonka-validation-20261207")
 DB_PATH = ROOT / "data" / "assistant.sqlite3"
+LE_KOLONKA_CERT = Path("/etc/letsencrypt/live/kolonka.ssh24.ru/fullchain.pem")
+CERT_LIMIT_DAYS = 30
 DISK_PATHS = ["/opt/kolonka", "/srv/backups"]
 DISK_LIMIT_PCT = 90.0
 # Службы-«oneshot по дизайну» (пока не работают — это штатно, не DOWN).
@@ -240,6 +244,22 @@ def db_integrity():
     return sqlite_integrity(DB_PATH)
 
 
+def cert_expiring(days_left, limit=CERT_LIMIT_DAYS):
+    """Чистый порог: дней до истечения строго меньше лимита (None = неизвестно, не алертим)."""
+    return days_left is not None and days_left < limit
+
+
+def cert_days_left(path=LE_KOLONKA_CERT):
+    """Дней до notAfter сертификата через stdlib ssl decode; None при любой ошибке."""
+    try:
+        info = ssl._ssl._test_decode_cert(str(path))
+        na = info.get("notAfter")
+        dt = datetime.datetime.strptime(na, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=datetime.timezone.utc)
+        return (dt - datetime.datetime.now(datetime.timezone.utc)).days
+    except Exception:
+        return None
+
+
 def bridge_serving(timeout: float = 3.0):
     """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/ -> 200).
 
@@ -365,6 +385,8 @@ def main():
     rows.append("disk: " + " ".join(p + "=" + format(pcts.get(p, 0.0), ".1f") + "%" for p in DISK_PATHS) + " (limit " + str(DISK_LIMIT_PCT) + "%)")
     db_ok, db_sample = db_integrity()
     rows.append("db: integrity=" + ("ok" if db_ok else "BAD " + ";".join(db_sample)))
+    cert_days = cert_days_left()
+    rows.append("cert: kolonka.ssh24.ru " + (str(cert_days) + "d" if cert_days is not None else "unknown") + " (limit " + str(CERT_LIMIT_DAYS) + "d)")
     drift_count, drift_sample = git_porcelain(ROOT)
     rows.append("")
     rows.append(f"git /opt/kolonka: {drift_count} dirty path(s)" + (
@@ -406,6 +428,9 @@ def main():
         print("\nDB_INTEGRITY: проверка целостности БД не пройдена (integrity_check / foreign_key_check):")
         for item in db_sample:
             print(f"  {item}")
+        return 1
+    if cert_expiring(cert_days):
+        print("\nCERT_EXPIRY: до истечения сертификата kolonka.ssh24.ru меньше " + str(CERT_LIMIT_DAYS) + " суток (осталось " + str(cert_days) + "): проверь certbot.timer")
         return 1
     if over:
         print("\nDISK_PRESSURE: заполнение выше " + str(DISK_LIMIT_PCT) + "%:")

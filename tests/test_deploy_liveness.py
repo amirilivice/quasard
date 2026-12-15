@@ -217,6 +217,25 @@ class DbIntegrityLogic(unittest.TestCase):
         self.assertTrue(sample)
 
 
+class CertExpiryLogic(unittest.TestCase):
+    """Чистый порог срока сертификата: строго меньше limit - алерт."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def test_expiring_soon_flagged(self):
+        self.assertTrue(self.mod.cert_expiring(10))
+        self.assertTrue(self.mod.cert_expiring(0))
+        self.assertTrue(self.mod.cert_expiring(-3))
+
+    def test_boundary_and_healthy_not_flagged(self):
+        self.assertFalse(self.mod.cert_expiring(30))
+        self.assertFalse(self.mod.cert_expiring(84))
+
+    def test_unknown_days_not_flagged(self):
+        self.assertFalse(self.mod.cert_expiring(None))
+
+
 class ParseUnitsProbe(unittest.TestCase):
     def setUp(self):
         self.mod = _load()
