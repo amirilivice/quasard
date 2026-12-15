@@ -1,0 +1,20 @@
+[Unit]
+Description=Kolonka Silero TTS (OpenAI-compatible, ru)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kolonka
+Environment=PYTHONUNBUFFERED=1
+Environment=SILERO_SPEAKER=kseniya
+Environment=SILERO_MODEL=v5_6_ru
+Environment=PYTHONIOENCODING=utf-8
+Environment=TORCH_HOME=/opt/kolonka/.cache/torch
+ExecStart=/opt/kolonka/.venv/bin/python /opt/kolonka/tts_silero_server.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

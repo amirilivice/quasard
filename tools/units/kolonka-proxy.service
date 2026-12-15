@@ -1,0 +1,18 @@
+[Unit]
+Description=Kolonka ZGPD stream proxy (HTTP for old GStreamer)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kolonka
+Environment=PYTHONUNBUFFERED=1
+Environment=ZGPD_BASE=http://127.0.0.1:8001
+Environment=ZGPD_TOKEN_FILE=/opt/kolonka/data/zgpd_token.txt
+ExecStart=/opt/kolonka/.venv/bin/python /opt/kolonka/zgpd_stream_proxy.py
+Restart=always
+RestartSec=3
+User=root
+
+[Install]
+WantedBy=multi-user.target

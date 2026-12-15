@@ -1,0 +1,21 @@
+[Unit]
+Description=Kolonka wake-word listener (эй, говно -> диалог)
+After=network-online.target kolonka-bridge.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kolonka
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+Environment=VOSK_MODEL=/opt/kolonka/models/vosk-model-small-ru-0.22
+Environment=BRIDGE_URL=http://127.0.0.1:9080
+Environment=WAKE_WORDS=говно,гавно,говна,говне,гoвно
+Environment=DEVICE_ID=FF98F0291038873B0E041767
+ExecStart=/opt/kolonka/.venv/bin/python /opt/kolonka/wake_listener.py
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target

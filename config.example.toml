@@ -24,6 +24,11 @@ max_utterance_ms = 10000
 no_speech_timeout_ms = 5000
 cloud_timeout_s = 10.0     # потолок на облачную транскрипцию; дальше — локальный резерв
 local_model = "v3_e2e_rnnt"
+language = "ru"
+base_url = "http://127.0.0.1:8000/v1"
+api_key = ""
+vad_energy_db = -68.0
+partial_interval_ms = 300
 
 [llm]
 # Любой OpenAI-совместимый API со стримингом. Groq (бесплатно): ключ на https://console.groq.com/keys
@@ -52,6 +57,8 @@ plan_timeout_s = 20.0
 semantic_commands = true
 timeout_s = 60
 fallback_window_s = 60.0
+fallback_api_key = ""
+system_prompt_file = "system_prompt.txt"
 
 [tts]
 engine = "openai"          # openai (локальный Silero-сервис kolonka-tts) | f5 (клон голоса) | edge | gemini
@@ -61,6 +68,10 @@ voice = "kseniya"          # динамик Silero: aidar, baya, kseniya, eugene
 # edge (опция): voice = "ru-RU-SvetlanaNeural", rate = "+0%"
 cache = true
 rate = "+0%"
+api_key = ""
+openai_model = "tts-1"
+gemini_model = "gemini-3.8-flash-tts"
+fallback_base_url = ""
 
 [device]
 # Используются, если нет данных, импортированных из HAR (tools/import_har.py)

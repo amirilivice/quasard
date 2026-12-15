@@ -1,0 +1,16 @@
+[Unit]
+Description=Kolonka Roborock room cleaning
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kolonka/home
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/kolonka/.venv-iot/bin/python -m uvicorn vacuum_service:app --host 127.0.0.1 --port 9086
+Restart=on-failure
+RestartSec=10
+User=root
+
+[Install]
+WantedBy=multi-user.target

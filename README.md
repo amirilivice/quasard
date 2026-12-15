@@ -648,15 +648,13 @@ kolonka-bridge (uvicorn запускается модулем; путь `.py` н
 сравниваются mtime `alice_server/app.py` и `alice_server/assistant_panel.py`.Помимо лайвнеса процесса, печатает строку `git /opt/kolonka: <N> dirty path(s)` и
 завершается кодом 1 при DRIFT: рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
 т.е. развёрнутый код расходится с историей репо (второй главный риск проекта после устаревшего процесса).
-Полные юнит-тесты `tests/test_deploy_liveness.py` — только tmpfs-git (чисто/untracked/non-repo), rc=0, suite 1197P/0F.Помимо лайвнеса процесса, печатает строку `git /opt/kolonka: <N> dirty path(s)` и
-завершается кодом 1 при DRIFT: рабочее дерево /opt/kolonka грязное (git status --porcelain != пусто),
-т.е. развёрнутый код расходится с историей репо (второй главный риск проекта после устаревшего процесса).
-Полные юнит-тесты `tests/test_deploy_liveness.py` — только tmpfs-git (чисто/untracked/non-repo), rc=0, suite 1197P/0F.## Эксплуатация: ключи, журнал, диск, живой зонд панели
+Полные юнит-тесты `tests/test_deploy_liveness.py` — только tmpfs-git (чисто/untracked/non-repo), rc=0.## Эксплуатация: ключи, журнал, диск, живой зонд панели
 
 - Приватные ключи только 0600: `certs/ca.key`, `certs/server.key` (мост работает от root и читает их после рестарта), `data/glagol_jwt.key`, `home/*-account.json`, `station_ed25519`, `data/assistant.sqlite3*`. Публичные сертификаты `ca.crt`/`server.crt` остаются 644. Проверка: `sudo -u nobody test -r` обязан отказывать для каждого ключа; gitignore защищает только репозиторий, не права на сервере. Исполняемый код, `requirements.txt` и `.gitignore` не должны быть world-writable: при root-службах это эскалация. Аудит: поиск `perm -002` по дереву минус `.venv`/`.git`.
 - Журнал systemd ограничен drop-in лимитом `SystemMaxUse=1G` (зеркало: `tools/units/journald-kolonka-size.conf`, установлен в `/etc/systemd/journald.conf.d/kolonka-size.conf`).
-- Гард лайвнеса ловит восемь классов сбоев, включая `DISK_PRESSURE`: заполнение `/opt/kolonka` и `/srv/backups` выше 90% (строка `disk:` печатается в каждом запуске).
+- Гард лайвнеса ловит 10 категорий отказа (STALE с panel-пробами внутри, DEAD, VALIDATION_INVENTORY_DRIFT, VALIDATION_CONTENT_DRIFT, DB_INTEGRITY, CERT_EXPIRY, UNPUSHED, BACKUP_STALE, DISK_PRESSURE, DRIFT), включая `DISK_PRESSURE`: заполнение `/opt/kolonka` и `/srv/backups` выше 90% (строка `disk:` печатается в каждом запуске).
 - Живая проверка панели: `tools/live_panel_e2e.py` — ручной зонд на развёрнутый мост (логин временной учётной записью, music/queue ask, полная вычистка следов). Запуск только с `KOLONKA_LIVE_E2E=1` на сервере; без флага инструмент отказывается. Не часть pytest.
+- Прочие инструменты: `tools/probe_integrations.py` — read-only пробы интеграций (TTS, ASR, vacuum, ЗГПД, wake, лоток), `tools/probe_wake_udp.py` — gated синтетика wake-цепочки, `tools/audit_deps_osv.py` — OSV-аудит обеих venv (stdlib), `tools/gen_certs.py` — выпуск локальных сертификатов.
 
 ## Сборка Android APK
 

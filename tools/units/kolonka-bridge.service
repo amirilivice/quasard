@@ -1,0 +1,21 @@
+[Unit]
+Description=Kolonka bridge (local Alice backend for Yandex Station Mini)
+After=network-online.target kolonka-tts.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kolonka
+Environment=PYTHONUNBUFFERED=1
+Environment=PYTHONIOENCODING=utf-8
+Environment=TORCH_HOME=/opt/kolonka/.cache/torch
+Environment=ZGPD_BASE=http://127.0.0.1:8001
+Environment=ZGPD_PUBLIC_BASE=http://192.168.200.2:8085
+Environment=ZGPD_TOKEN_FILE=/opt/kolonka/data/zgpd_token.txt
+ExecStart=/opt/kolonka/.venv/bin/python -m alice_server
+Restart=always
+RestartSec=5
+User=root
+
+[Install]
+WantedBy=multi-user.target
