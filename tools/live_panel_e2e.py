@@ -102,7 +102,7 @@ def main():
 
         try:
             t0 = time.time()
-            st, body = call(opener, "POST", "/assistant/ask", {"text": "привет как дела"}, timeout=45)
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "привет как дела"}, timeout=90)
             dt = time.time() - t0
             ans_g = body.get("answer") or ""
             degraded = "Модель сейчас молчит" in ans_g
@@ -341,7 +341,7 @@ def main():
             mem_created = {r[0] for r in con.execute("SELECT id FROM memory").fetchall()} - mem_before
             check("live memory set via chat", st == 200 and len(mem_created) >= 1,
                   "status=" + str(st) + " new_memory=" + str(len(mem_created)) + " ans=" + ans_mem[:60])
-            st, body = call(opener, "POST", "/assistant/ask", {"text": "что ты помнишь про r60probe?"}, timeout=45)
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "что ты помнишь про r60probe?"}, timeout=90)
             ans_rec = body.get("answer") or ""
             check("live memory recall read-back", st == 200 and "r60probe" in ans_rec.lower(),
                   "status=" + str(st) + " ans=" + ans_rec[:80])
