@@ -112,6 +112,40 @@ def main():
         except Exception as e:
             check("live ask general question", False, type(e).__name__)
 
+        jobs_before = set()
+        try:
+            jobs_before = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "поставь таймер на 30 минут"}, timeout=45)
+            ans_t = body.get("answer") or ""
+            jobs_created = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()} - jobs_before
+            check("live timer set via chat", st == 200 and len(jobs_created) >= 1,
+                  "status=" + str(st) + " new_jobs=" + str(len(jobs_created)) + " ans=" + ans_t[:60])
+            st, body = call(opener, "POST", "/assistant/ask", {"text": "отмени все таймеры"}, timeout=45)
+            ans_c = body.get("answer") or ""
+            jobs_after_cancel = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            check("live timer cancel via chat", st == 200 and jobs_after_cancel == jobs_before,
+                  "status=" + str(st) + " ans=" + ans_c[:60])
+            leftover = jobs_after_cancel - jobs_before
+            if leftover:
+                marks = ",".join(str(int(i)) for i in leftover)
+                with con:
+                    con.execute("DELETE FROM outbox WHERE job_id IN (" + marks + ")")
+                    con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
+            jobs_final = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+            check("timer jobs cleaned to snapshot", jobs_final == jobs_before)
+        except Exception as e:
+            check("live timer via chat", False, type(e).__name__)
+            try:
+                if jobs_before:
+                    now_jobs = {r[0] for r in con.execute("SELECT id FROM jobs").fetchall()}
+                    extra = now_jobs - jobs_before
+                    if extra:
+                        marks = ",".join(str(int(i)) for i in extra)
+                        with con:
+                            con.execute("DELETE FROM outbox WHERE job_id IN (" + marks + ")")
+                            con.execute("DELETE FROM jobs WHERE id IN (" + marks + ")")
+            except Exception:
+                pass
         try:
             import asyncio
             from alice_server import command_plan
