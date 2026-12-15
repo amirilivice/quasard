@@ -125,6 +125,59 @@ def main():
         except Exception as e:
             check("live plan propose paraphrase", False, type(e).__name__)
 
+        pcm = None
+        try:
+            import wave as _wave
+
+            import numpy as _np
+            from alice_server.asr import Recognizer
+            from alice_server.config import load_config
+
+            os.environ.setdefault("TORCH_HOME", "/opt/kolonka/.cache/torch")
+            cfg2 = load_config("/opt/kolonka/config.toml")
+            tts = cfg2.tts
+            body = {"model": "", "voice": tts.voice, "input": "Привет, как дела?", "response_format": "wav"}
+            st, raw_wav, _dt = call(opener, "POST", str(tts.base_url).rstrip("/") + "/audio/speech", body, timeout=60)
+            if st != 200:
+                raise RuntimeError("tts status " + str(st))
+            with open("/tmp/.live_asr_probe.wav", "wb") as fh:
+                fh.write(raw_wav)
+            try:
+                with _wave.open("/tmp/.live_asr_probe.wav", "rb") as w:
+                    frames = w.readframes(w.getnframes())
+                    rate = w.getframerate()
+                    ch = w.getnchannels()
+            finally:
+                os.unlink("/tmp/.live_asr_probe.wav")
+            sig = _np.frombuffer(frames, dtype=_np.int16).astype(_np.float32) / 32768.0
+            if ch > 1:
+                sig = sig[::ch]
+            if rate != 16000:
+                n_new = int(round(len(sig) * 16000 / rate))
+                sig = _np.interp(_np.linspace(0, len(sig) - 1, n_new), _np.arange(len(sig)), sig)
+            pcm = _np.concatenate([_np.zeros(8000, dtype=_np.float32), sig, _np.zeros(8000, dtype=_np.float32)])
+            rec = Recognizer(cfg2.asr, state_dir=str(cfg2.data_path))
+            t0 = time.time()
+            text_local = rec.local_variant(pcm)
+            dt = time.time() - t0
+            check("live asr local reserve", "привет" in (text_local or "").lower(),
+                  "dt=" + format(dt, ".1f") + "s")
+        except Exception as e:
+            check("live asr local reserve", False, type(e).__name__)
+        try:
+            from alice_server.asr import EndpointDetector
+
+            det = EndpointDetector(cfg2.asr)
+            for i in range(0, len(pcm), 320):
+                det.feed(pcm[i:i + 320])
+            heard = det.has_speech()
+            silence = _np.zeros(32000, dtype=_np.float32)
+            for i in range(0, len(silence), 320):
+                det.feed(silence[i:i + 320])
+            check("live endpoint detector", bool(heard and det.is_end()))
+        except Exception as e:
+            check("live endpoint detector", False, type(e).__name__)
+
         phrase_queue = "что дальше в очереди ЗГПД?"
         routed_q = intents.route(phrase_queue)
         check("queue phrase routes kind=queue", routed_q is not None and routed_q.kind == "queue")
