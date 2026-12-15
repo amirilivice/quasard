@@ -164,6 +164,17 @@ def asr_probe():
         ok = "привет" in (text or "").lower()
         report("asr cloud synth", "PASS" if ok else "FAIL",
                "dt=%.1fs" % (time.time() - t0) + " text=" + repr((text or "")[:40]))
+        import copy as _copy
+        import tempfile as _tempfile
+
+        dead = _copy.deepcopy(cfg.asr)
+        dead.base_url = "http://127.0.0.1:8799/v1beta"
+        rec_dead = Recognizer(dead, state_dir=_tempfile.mkdtemp())
+        t0 = time.time()
+        text_fb = asyncio.run(rec_dead.transcribe(pcm))
+        ok_fb = "привет" in (text_fb or "").lower()
+        report("asr local fallback (dead cloud)", "PASS" if ok_fb else "FAIL",
+               "dt=%.1fs" % (time.time() - t0) + " text=" + repr((text_fb or "")[:40]))
     except Exception as e:
         report("asr cloud synth", "FAIL", type(e).__name__)
 
