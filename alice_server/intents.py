@@ -152,7 +152,8 @@ def route(text: str, timezone: str = "Europe/Moscow") -> IntentResult | None:
     if action == "queue":
         return IntentResult(text="Вопрос об очереди обрабатывается голосовым слоем.", kind="queue")
     if action in ("wave", "search", "next", "prev", "pause", "resume", "what", "like", "dislike", "enqueue"):
-        return IntentResult(text="Встроенная музыкальная команда: " + action + ((" «" + query + "»") if query else ""), kind="music")
+        reply = "Музыкальная команда колонке: " + action + ((" «" + query + "»") if query else "")
+        return IntentResult(text=reply + ". Её запускает колонка голосом — панель плеером не управляет.", kind="music")
     return None
 
 
