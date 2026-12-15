@@ -38,3 +38,11 @@ def test_intent_result_kind_defaults():
     r = intents.IntentResult("ок")
     assert r.kind == ""
     assert r.end_dialog is False
+
+def test_pomodoro_is_not_music_search():
+    assert intents.match_music("запусти помодоро") is None
+    assert intents.match_music("включи помодоро") is None
+    assert intents.route("запусти помодоро") is None
+
+def test_pomodoro_as_song_query_still_searches():
+    assert intents.match_music("включи песню помодоро") == ("search", "помодоро")
