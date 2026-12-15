@@ -135,6 +135,23 @@ def main():
                     page.wait_for_timeout(800)
                     heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
                     check("screen " + screen_name, any(marker in h for h in heads), "heads=" + ",".join(heads)[:80])
+            if not mobile:
+                page.locator('button.tab[data-tab="scenarios"]').click()
+                page.wait_for_timeout(1000)
+                page.locator("button", has_text="Новый сценарий").first.click()
+                page.wait_for_timeout(1000)
+                page.locator("#scFreeText").fill("probe draft r48 выключи телевизор")
+                page.get_by_role("button", name="Разобрать", exact=True).click()
+                page.wait_for_timeout(2000)
+                page.get_by_role("button", name="Дом", exact=True).click()
+                page.wait_for_selector("dialog.guard-overlay", timeout=10000)
+                _dlg_text = page.evaluate("() => document.querySelector('dialog.guard-overlay')?.innerText || ''")
+                check("draft guard dialog on leaving editor", "Несохранённые изменения" in _dlg_text)
+                page.screenshot(path=shot_path + ".guard.png")
+                page.get_by_role("button", name="Продолжить редактирование", exact=True).click()
+                page.wait_for_timeout(800)
+                _still = page.evaluate("() => document.body.innerText.includes('Выключить телевизор')")
+                check("continue editing keeps draft step", bool(_still))
             if mobile:
                 for _tab, _marker in (("Записи", "Записи"), ("Таймеры", "Таймеры и напоминания")):
                     page.get_by_role("button", name=_tab, exact=True).click()
