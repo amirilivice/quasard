@@ -108,6 +108,25 @@ def main():
             page.get_by_role("button", name="Чат", exact=True).click()
             page.wait_for_selector('input[aria-label="Вопрос или команда"]', timeout=15000)
             check("chat input after navigating to Chat", True)
+            _box = page.locator('input[aria-label="Вопрос или команда"]')
+            _box.fill("привет как дела")
+            _t_send = time.time()
+            _box.press("Enter")
+            _answered = False
+            _degraded = False
+            while time.time() - _t_send < 75:
+                _msgs = page.evaluate("() => Array.from(document.querySelectorAll('.bubble.assistant')).filter(e => !e.classList.contains('muted')).map(e => e.innerText).filter(Boolean)")
+                _joined = " ".join(_msgs)
+                if "Модель сейчас молчит" in _joined:
+                    _degraded = True
+                    break
+                if _joined.strip():
+                    _answered = True
+                    break
+                page.wait_for_timeout(1000)
+            check("chat send answered in UI", _answered and not _degraded,
+                  "dt=%.1fs" % (time.time() - _t_send) + (" degraded" if _degraded else ""))
+            page.screenshot(path=shot_path + ".chat.png")
             if not mobile:
                 _tour = (("Записи", "Записи"), ("Таймеры", "Таймеры и напоминания"),
                          ("Сценарии", "Сценарии"), ("Устройства", "Состояние"))
