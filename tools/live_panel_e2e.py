@@ -137,7 +137,15 @@ def main():
             cfg2 = load_config("/opt/kolonka/config.toml")
             tts = cfg2.tts
             body = {"model": "", "voice": tts.voice, "input": "Привет, как дела?", "response_format": "wav"}
-            st, raw_wav, _dt = call(opener, "POST", str(tts.base_url).rstrip("/") + "/audio/speech", body, timeout=60)
+            st = raw_wav = None
+            for _attempt in range(2):
+                try:
+                    st, raw_wav, _dt = call(opener, "POST", str(tts.base_url).rstrip("/") + "/audio/speech", body, timeout=60)
+                    break
+                except Exception:
+                    if _attempt == 1:
+                        raise
+                    time.sleep(1)
             if st != 200:
                 raise RuntimeError("tts status " + str(st))
             with open("/tmp/.live_asr_probe.wav", "wb") as fh:
