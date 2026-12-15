@@ -1628,7 +1628,7 @@ const profileView = {
   setup() {
     const profile = reactive({ email: "" });
     const newPassword = ref("");
-    api("profile").then((d) => { profile.email = d.email || ""; }).catch(() => {});
+    api("profile").then((d) => { profile.email = d.email || ""; }).catch(() => toast("Не удалось загрузить профиль", true));
     async function saveEmail() {
       try { await api("profile", { email: profile.email }); toast("Почта сохранена"); }
       catch (e) { toast(e.message, true); }
@@ -1943,16 +1943,21 @@ const scenariosView = {
           : d.toLocaleDateString("ru-RU", { day: "2-digit", month: "2-digit", timeZone: tz }) + " " + time;
       } catch (e) { return ""; }
     }
+    const runsFlying = new Set();
     async function fetchRuns(label) {
-      if (!label) return;
+      if (!label || runsFlying.has(label)) return;
+      runsFlying.add(label);
       try {
         const r = await api("scenario/runs?label=" + encodeURIComponent(label));
         runsByLabel.value = { ...runsByLabel.value, [label]: r.runs || [] };
         runsError.value = { ...runsError.value, [label]: false };
       } catch (e) {
         runsError.value = { ...runsError.value, [label]: true };
+      } finally {
+        runsFlying.delete(label);
       }
     }
+
     function runsFor(label) { return runsByLabel.value[label] || []; }
     async function cancelRun(sc, run) {
       if (runsBusy.value) return;
