@@ -1,4 +1,4 @@
-"""Только фиктивные git-репозитории в tmpfs. Никогда не трогает /opt и системный git."""
+"""Только фиктивные git-репозитории в tmpfs и чистую логику fresh(). Не трогает /opt и systemd."""
 import subprocess
 import tempfile
 from pathlib import Path
@@ -50,3 +50,26 @@ class DeployLivenessGit(unittest.TestCase):
         count, sample = self.mod.git_porcelain(Path("/tmp/does-not-exist-kdl"))
         self.assertEqual(count, 0)
         self.assertEqual(sample, [])
+
+
+class DeployLivenessFresh(unittest.TestCase):
+    """Положительный путь STALE (filemtime > старта процесса) — чистая функция, не прод."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def test_fresh_older_mtime_is_fresh(self):
+        self.assertTrue(self.mod.fresh(100.0, 200.0))  # файл до старта процесса
+
+    def test_fresh_newer_mtime_is_stale(self):
+        self.assertFalse(self.mod.fresh(400.0, 200.0))  # файл изменён ПОСЛЕ старта -> STALE
+
+    def test_fresh_equal_mtime_is_fresh(self):
+        self.assertTrue(self.mod.fresh(200.0, 200.0))  # граница <= , не STALE
+
+    def test_fresh_unknown_enter_epoch_is_fresh_no_signal(self):
+        self.assertTrue(self.mod.fresh(9999.0, 0.0))  # время старта неизвестно -> не шумим
+
+
+def repr_path(path):
+    return f"Path({str(path)!r})"
