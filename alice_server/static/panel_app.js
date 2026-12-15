@@ -99,8 +99,10 @@ function applyTheme(t) {
 LIGHT_MQ.addEventListener("change", () => { if (store.theme === "system") applyTheme("system"); });
 applyTheme(localStorage.getItem(THEME_KEY) || "light");
 
-async function api(path, body) {
+async function api(path, body, timeoutMs = 30000) {
   const session = store.chatSession;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   let r;
   try {
     r = await fetch("/assistant/" + path, {
@@ -108,9 +110,13 @@ async function api(path, body) {
       headers: body ? { "Content-Type": "application/json" } : {},
       body: body ? JSON.stringify(body) : undefined,
       credentials: "same-origin",
+      signal: ctrl.signal,
     });
   } catch (e) {
+    if (e.name === "AbortError") throw new Error("Сервер долго не отвечает. Попробуй снова.");
     throw new Error("Нет связи с сервером. Проверь сеть и попробуй снова.");
+  } finally {
+    clearTimeout(timer);
   }
   let d = {};
   try { d = await r.json(); } catch (e) { /* пустое тело */ }
@@ -590,7 +596,7 @@ const chatView = {
       store.askBusy = true;
       followLog(true);
       try {
-        const r = await api("ask", { text, say_out: store.sayOut });
+        const r = await api("ask", { text, say_out: store.sayOut }, 120000);
         if (store.chatSession !== session) return;
         store.messages.push({ role: "assistant", text: r.answer || "Ответ пуст." });
         if (store.sayOut && !r.spoken) speak(r.answer);
@@ -1320,7 +1326,7 @@ const memoryView = {
     }
     async function rebuild() {
       try {
-        const r = await api("memory", { action: "rebuild" });
+        const r = await api("memory", { action: "rebuild" }, 120000);
         toast(r.report && r.report.reason ? r.report.reason
           : "Индекс перестроен: записей " + (r.report ? r.report.rows : 0));
       } catch (e) { toast(e.message, true); }
@@ -1835,7 +1841,7 @@ const scenariosView = {
       const text = freeText.value.trim();
       if (!text) { toast("Опиши, что должен сделать сценарий", true); return; }
       try {
-        const r = await api("scenario/parse", { text });
+        const r = await api("scenario/parse", { text }, 120000);
         freeSteps.value = (r.steps || []).map((s) => ({ ...s, delayMin: (Number(s.delay_s) || 0) / 60 }));
         freeTouched.value = true;
       } catch (e) { toast(e.message, true); }
@@ -2203,7 +2209,7 @@ const diagView = {
         store.diagBusy = true;
         const session = store.chatSession;
         try {
-          const result = await api("diag");
+          const result = await api("diag", undefined, 120000);
           if (session !== store.chatSession) return;
           store.diag = result;
           store.diagAt = Date.now();
