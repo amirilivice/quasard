@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Настоящий браузер против живой панели (headless Chromium, серверный Playwright).
+
+Сам создаёт одноразовый не-админ аккаунт (случайный пароль только в памяти
+процесса), логинится в http://127.0.0.1:9080/assistant/, доходит Дом -> Чат,
+собирает page/console ошибки, делает скриншот и в finally полностью вычищает:
+сессии, device-строки по всем таблицам, settings по снапшоту, аккаунт.
+
+Запуск только вручную из корня репо:
+  KOLONKA_LIVE_E2E=1 .venv/bin/python tools/probe_panel_browser.py [скриншот-путь]
+Без env-флага отказывается (rc=2): инструмент трогает прод-БД.
+Критерий чистоты: 0 page errors; одна консольная ошибка 401 до логина -
+ожидаемая проверка сессии, не отказ.
+"""
+import hashlib
+import json
+import os
+import secrets
+import sqlite3
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+DB = ROOT / "data" / "assistant.sqlite3"
+BASE = "http://127.0.0.1:9080"
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append(ok)
+    print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))
+
+
+def cleanup(con, username, device, snapshot):
+    tokens = [r[0] for r in con.execute(
+        "SELECT name FROM settings WHERE device='panel' AND value=?", (device,))]
+    with con:
+        for tok in tokens:
+            con.execute("DELETE FROM panel_sessions WHERE token=?", (tok,))
+        con.execute(
+            "DELETE FROM plan_steps WHERE plan_id IN (SELECT id FROM plans WHERE device=?)",
+            (device,),
+        )
+        for table in ("context", "events", "history", "items", "jobs", "memory",
+                      "outbox", "pet_log", "plans"):
+            con.execute("DELETE FROM " + table + " WHERE device=?", (device,))
+        con.execute("DELETE FROM settings WHERE device=?", (device,))
+        con.execute("DELETE FROM settings WHERE device='panel' AND value=?", (device,))
+        for d, n, v in snapshot:
+            con.execute("INSERT OR REPLACE INTO settings (device, name, value) VALUES (?,?,?)", (d, n, v))
+        con.execute("DELETE FROM accounts WHERE username=?", (username,))
+
+
+def main():
+    if os.environ.get("KOLONKA_LIVE_E2E") != "1":
+        print("REFUSED: manual gated probe (creates+removes a throwaway account on prod DB).")
+        print("Run from repo root: KOLONKA_LIVE_E2E=1 .venv/bin/python tools/probe_panel_browser.py [screenshot_path]")
+        return 2
+    shot_path = sys.argv[1] if len(sys.argv) > 1 else "/tmp/panel_live_probe.png"
+    username = "probe_br_" + secrets.token_hex(3)
+    password = secrets.token_urlsafe(18)
+    device = "acc:" + username
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
+
+    con = sqlite3.connect(DB, timeout=10)
+    con.row_factory = sqlite3.Row
+    snapshot = [[r["device"], r["name"], r["value"]] for r in
+                con.execute("SELECT device, name, value FROM settings").fetchall()]
+    accounts_before = con.execute("SELECT count(*) FROM accounts").fetchone()[0]
+    try:
+        with con:
+            con.execute(
+                "INSERT INTO accounts (username, pass_hash, role, email, created) VALUES (?,?,?,?,?)",
+                (username, salt + "$" + digest, "user", "", time.time()),
+            )
+        check("probe account created", True, "accounts=" + str(accounts_before + 1))
+
+        from playwright.sync_api import sync_playwright
+
+        console_errors = []
+        page_errors = []
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.on("console", lambda m: console_errors.append(m.text[:200]) if m.type == "error" else None)
+            page.on("pageerror", lambda e: page_errors.append(str(e)[:200]))
+            page.goto(BASE + "/assistant/", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_selector('input[aria-label="Логин"]', timeout=15000)
+            check("login form shown", True)
+            page.fill('input[aria-label="Логин"]', username)
+            page.fill('input[aria-label="Пароль"]', password)
+            page.get_by_role("button", name="Войти").click()
+            page.wait_for_selector("text=Спросить колонку", timeout=15000)
+            check("home screen after login", True)
+            page.screenshot(path=shot_path)
+            print("  screenshot:", shot_path)
+            page.get_by_role("button", name="Чат", exact=True).click()
+            page.wait_for_selector('input[aria-label="Вопрос или команда"]', timeout=15000)
+            check("chat input after navigating to Chat", True)
+            browser.close()
+        check("no page errors", not page_errors,
+              "console_errors=" + str(len(console_errors)) + " (pre-login 401 expected)")
+    except Exception as e:
+        check("browser flow", False, type(e).__name__)
+    finally:
+        try:
+            cleanup(con, username, device, snapshot)
+            left = con.execute("SELECT count(*) FROM accounts WHERE username=?", (username,)).fetchone()[0]
+            total = con.execute("SELECT count(*) FROM accounts").fetchone()[0]
+            left_rows = 0
+            for table in ("context", "events", "history", "items", "jobs", "memory",
+                          "outbox", "pet_log", "plans"):
+                left_rows += con.execute(
+                    "SELECT count(*) FROM " + table + " WHERE device=?", (device,)).fetchone()[0]
+            check("probe account removed", left == 0)
+            check("no probe rows left", left_rows == 0, "rows=" + str(left_rows))
+            check("accounts count restored", total == accounts_before,
+                  "before=" + str(accounts_before) + " after=" + str(total))
+        except Exception as e:
+            check("cleanup", False, type(e).__name__)
+        con.close()
+
+    print("RESULT " + ("ALL_PASS" if results and all(results) else "HAS_FAILURES")
+          + " checks=" + str(len(results)))
+    return 0 if results and all(results) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
