@@ -1013,7 +1013,7 @@ def router(assistant):
             else:
                 web = webtools.prefer_search(assistant, device, text)
                 can_plan = not web and command_plan.available(assistant, device)
-                reply = None if web else await assistant.handle(device, text)
+                reply = None if web else await assistant.handle(device, text, dialog=device)
         suggestion = None
         if reply is None and can_plan and command_plan.domains(text) and command_plan.available(assistant, device):
             plan = await command_plan.propose(text, assistant.svc.cfg.llm)
@@ -1023,7 +1023,7 @@ def router(assistant):
                 if plan.action or plan.voice_only:
                     suggestion = f"Можно сказать колонке «{plan.command}»."
                 else:
-                    reply = await assistant.handle(device, plan.command)
+                    reply = await assistant.handle(device, plan.command, dialog=device)
         degraded = False
         if suggestion:
             answer = suggestion

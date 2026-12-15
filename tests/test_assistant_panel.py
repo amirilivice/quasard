@@ -353,6 +353,18 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn(expected, r.json()["answer"], phrase)
             self.assertNotIn("Сейчас не получилось ответить.", r.json()["answer"], phrase)
 
+    async def test_ask_media_cancel_clears_own_pending(self):
+        await self.pair()
+        ctx = self.a.store.context(self.device())
+        ctx["pending"] = "media_choice"
+        ctx["dialog"] = self.device()
+        ctx["ts"] = time.time()
+        self.a.store.set_context(self.device())
+        r = await self.client.post("/assistant/ask", json={"text": "отмена"})
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["answer"], "Отменила.")
+        self.assertNotEqual(self.a.store.context(self.device()).get("pending"), "media_choice")
+
     def second_client(self):
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app),
                                    base_url="http://assistant.local")
