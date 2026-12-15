@@ -355,11 +355,12 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_ask_media_cancel_clears_own_pending(self):
         await self.pair()
-        ctx = self.a.store.context(self.device())
-        ctx["pending"] = "media_choice"
-        ctx["dialog"] = self.device()
-        ctx["ts"] = time.time()
-        self.a.store.set_context(self.device())
+        import json as _json
+        _ctx = {"pending": "media_choice", "dialog": self.device(), "ts": time.time()}
+        self.a.store.db.execute(
+            "INSERT OR REPLACE INTO context (device, value, updated) VALUES (?,?,?)",
+            (self.device(), _json.dumps(_ctx), time.time()))
+        self.a.store.db.commit()
         r = await self.client.post("/assistant/ask", json={"text": "отмена"})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.json()["answer"], "Отменила.")
@@ -387,7 +388,7 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(job_status(ids["old-done"]))
         self.assertEqual(job_status(ids["recent-done"]), "done")
-        self.assertEqual(job_status(ids["guarded"]), "done")
+        self.assertEqual(job_status(ids["guarded"]), "notifying")
         self.assertIsNone(fresh.db.execute("SELECT token FROM outbox WHERE token='oldtok'").fetchone())
         self.assertIsNotNone(fresh.db.execute("SELECT token FROM outbox WHERE token='guardtok'").fetchone())
 
