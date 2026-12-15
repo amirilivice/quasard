@@ -116,6 +116,48 @@ class ValidationInventoryMath(unittest.TestCase):
 
 
 
+class ValidationContentMath(unittest.TestCase):
+    """Байты mirrorable-файлов прод vs валид-копия (инвентарь может совпадать)."""
+
+    def setUp(self):
+        self.mod = _load()
+
+    def _roots(self, prod_files, valid_files):
+        base = Path(tempfile.mkdtemp(prefix="kvc-"))
+        prod_root = base / "prod"
+        valid_root = base / "valid"
+        for root, files in ((prod_root, prod_files), (valid_root, valid_files)):
+            root.mkdir(parents=True, exist_ok=True)
+            for rel, body in files.items():
+                p = root / rel
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body)
+        return prod_root, valid_root
+
+    def test_same_content_no_drift(self):
+        prod_root, valid_root = self._roots({"alice_server/app.py": "x"}, {"alice_server/app.py": "x"})
+        div, sample = self.mod.content_drift(prod_root, valid_root, ["alice_server/app.py"])
+        self.assertFalse(div)
+        self.assertEqual(sample, [])
+
+    def test_differing_bytes_is_drift(self):
+        prod_root, valid_root = self._roots({"alice_server/app.py": "new"}, {"alice_server/app.py": "old"})
+        div, sample = self.mod.content_drift(prod_root, valid_root, ["alice_server/app.py"])
+        self.assertTrue(div)
+        self.assertIn("alice_server/app.py", sample)
+
+    def test_missing_in_valid_is_drift(self):
+        prod_root, valid_root = self._roots({"tests/new_test.py": "x"}, {})
+        div, sample = self.mod.content_drift(prod_root, valid_root, ["tests/new_test.py"])
+        self.assertTrue(div)
+        self.assertIn("tests/new_test.py", sample)
+
+    def test_non_mirrorable_ignored(self):
+        prod_root, valid_root = self._roots({"home/config.local.toml": "a"}, {"home/config.local.toml": "b"})
+        div, sample = self.mod.content_drift(prod_root, valid_root, ["home/config.local.toml"])
+        self.assertFalse(div)
+
+
 class ParseUnitsProbe(unittest.TestCase):
     def setUp(self):
         self.mod = _load()

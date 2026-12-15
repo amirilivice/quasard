@@ -12,6 +12,7 @@
   python3 tools/check_deploy_liveness.py --restart  # рестартовать STALE-службы
 """
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -139,6 +140,38 @@ def _ls_files(repo):
         return set()
 
 
+def file_sha256(path):
+    """sha256 файла; пустая строка, если файла нет; крупные файлы - маркер с размером."""
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return ""
+        size = p.stat().st_size
+        if size > 128 * 1024 * 1024:
+            return "large:" + str(size)
+        h = hashlib.sha256()
+        with p.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+    except Exception:
+        return ""
+
+
+def content_drift(prod_root, valid_root, paths):
+    """Сравнение байтов mirrorable-путей в двух деревьях по sha256.
+    Возвращает (diverged, sample): различающиеся пути (включая отсутствующие).
+    Не-mirrorable пути игнорируются - они по контракту живут только в проде."""
+    prod_root = Path(prod_root)
+    valid_root = Path(valid_root)
+    diffs = []
+    for rel in sorted({str(p) for p in paths if mirrorable_path(p)}):
+        if file_sha256(prod_root / rel) != file_sha256(valid_root / rel):
+            if rel not in diffs:
+                diffs.append(rel)
+    return bool(diffs), diffs[:5]
+
+
 def validation_inventory_diverged():
     """Читает git ls-files /opt/kolonka и валид-копии /devel/... и сравнивает.
 
@@ -149,6 +182,17 @@ def validation_inventory_diverged():
     if not (ROOT / ".git").is_dir() or not (VALIDATION_PATH / ".git").is_dir():
         return False, []
     return inventories_diverge(_ls_files(ROOT), _ls_files(VALIDATION_PATH))
+
+
+def validation_content_diverged():
+    """Содержимое mirrorable-файлов /opt/kolonka vs валид-копии по sha256.
+    Инвентарь может совпадать (191=191), а байты уже разошлись: коммит в проде
+    ещё не синкнут в копию, и тесты гоняются по старому коду. Read-only;
+    нейтрально, если нет .git у прода или копии."""
+    if not (ROOT / ".git").is_dir() or not (VALIDATION_PATH / ".git").is_dir():
+        return False, []
+    paths = _ls_files(ROOT) | _ls_files(VALIDATION_PATH)
+    return content_drift(ROOT, VALIDATION_PATH, paths)
 
 
 def bridge_serving(timeout: float = 3.0):
@@ -301,6 +345,12 @@ def main():
         print("\nVALIDATION_INVENTORY_DRIFT: git-инвентарь /opt/kolonka расходится с валид-копией"
               " /devel/kolonka-validation-20261207 (тесты гоняются не на том коде):")
         for item in vsample:
+            print(f"  {item}")
+        return 1
+    cdiv, csample = validation_content_diverged()
+    if cdiv:
+        print("\nVALIDATION_CONTENT_DRIFT: содержимое mirrorable-файлов /opt/kolonka расходится с валид-копией (инвентарь совпадает, байты - нет; нужен tools/sync_validation.sh):")
+        for item in csample:
             print(f"  {item}")
         return 1
     if drift_count:
