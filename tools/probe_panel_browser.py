@@ -135,6 +135,29 @@ def main():
                     page.wait_for_timeout(800)
                     heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
                     check("screen " + screen_name, any(marker in h for h in heads), "heads=" + ",".join(heads)[:80])
+            if mobile:
+                for _tab, _marker in (("Записи", "Записи"), ("Таймеры", "Таймеры и напоминания")):
+                    page.get_by_role("button", name=_tab, exact=True).click()
+                    page.wait_for_timeout(900)
+                    _heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
+                    check("mobile screen " + _tab, any(_marker in h for h in _heads), "heads=" + ",".join(_heads)[:80])
+                page.get_by_role("button", name="Ещё", exact=True).click()
+                page.wait_for_timeout(900)
+                page.get_by_role("button", name="Сценарии", exact=True).click()
+                page.wait_for_timeout(1200)
+                _heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
+                check("mobile screen Сценарии", any("Сценарии" in h for h in _heads), "heads=" + ",".join(_heads)[:80])
+                try:
+                    page.get_by_role("button", name="Назад").click()
+                    page.wait_for_timeout(800)
+                    page.get_by_role("button", name="Ещё", exact=True).click()
+                    page.wait_for_timeout(800)
+                    page.get_by_role("button", name="Состояние сервера", exact=True).click()
+                    page.wait_for_timeout(1200)
+                    _heads = page.evaluate("() => Array.from(document.querySelectorAll('h1,h2,h3')).map(e => e.innerText)")
+                    check("mobile screen Устройства", any("Состояние" in h for h in _heads), "heads=" + ",".join(_heads)[:80])
+                except Exception as e:
+                    check("mobile screen Устройства", False, type(e).__name__)
             browser.close()
         check("no page errors", not page_errors,
               "console_errors=" + str(len(console_errors)) + " (pre-login 401 expected)")
