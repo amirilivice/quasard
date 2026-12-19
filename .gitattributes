@@ -1,0 +1,28 @@
+# Preserve existing bytes in the index, including legacy CRLF and mixed files.
+# Only config.py and the sample config use LF blobs with CRLF checkouts.
+*.onnx binary
+*.webp binary
+*.png binary
+alice_server/asr.py -text
+alice_server/music.py -text
+alice_server/audio.py -text
+alice_server/http_api.py -text
+alice_server/config.py text eol=crlf
+alice_server/aliceapi.py -text
+alice_server/aliceapi.desc binary
+alice_server/protocol.py -text
+alice_server/store.py -text
+alice_server/tts.py text eol=lf
+alice_server/assets/SILERO_VAD_LICENSE -text
+tools/voice_prep.py -text
+tools/station_sim.py -text
+tools/f5_server.py -text
+tools/gen_certs.py -text
+tools/activation_sim.py -text
+tools/import_har.py -text
+tools/music_login.py -text
+tools/fake_llm.py -text
+tools/start.ps1 -text
+docs/TRAFFIC_CAPTURE.md -text
+config.example.toml text eol=crlf
+.gitignore -text

@@ -1,0 +1,12 @@
+[Unit]
+Description=Kolonka deploy-liveness check (file mtime vs service process start)
+Documentation=man:check_deploy_liveness.py(1)
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/kolonka
+ExecStart=/usr/bin/python3 /opt/kolonka/tools/check_deploy_liveness.py
+# Reporting only by default: on STALE the unit goes failed (systemctl list-units --failed
+# and the journal show it). No restart of other services is performed automatically.
+NoNewPrivileges=yes
+PrivateTmp=yes

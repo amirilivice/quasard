@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import logging.handlers
 
 import uvicorn
 
@@ -17,7 +18,7 @@ async def _serve(cfg) -> None:
     s = cfg.server
     cert, key = cfg.resolve(s.certfile), cfg.resolve(s.keyfile)
     common = dict(app=app, host=s.host, log_level=s.log_level.lower(), ws_ping_interval=None, ws_max_size=16 * 1024 * 1024,
-                  proxy_headers=False)
+                  proxy_headers=False, timeout_graceful_shutdown=10)
     if s.https_port:
         if cert.exists() and key.exists():
             servers.append(uvicorn.Server(uvicorn.Config(port=s.https_port, ssl_certfile=str(cert),
@@ -38,9 +39,11 @@ def main() -> None:
     cfg = load_config(args.config)
     fmt = "%(asctime)s %(levelname)-5s %(name)s: %(message)s"
     logging.basicConfig(level=cfg.server.log_level, format=fmt)
+    # Журнал и так шумит служебными строками: каждый HTTP-заход httpx в нём не нужен.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     # дублируем лог в файл: удобно смотреть удалённо и после закрытия окна
     cfg.data_path.mkdir(parents=True, exist_ok=True)
-    fh = logging.FileHandler(cfg.data_path / "server.log", encoding="utf-8")
+    fh = logging.handlers.RotatingFileHandler(cfg.data_path / "server.log", maxBytes=5_000_000, backupCount=3, encoding="utf-8")
     fh.setFormatter(logging.Formatter(fmt))
     logging.getLogger().addHandler(fh)
     for name in ("uvicorn", "uvicorn.error"):

@@ -1,0 +1,16 @@
+# Колонка (quasard): линтер-правила без порчи стиля. Форматирование НЕ форсируем
+# (ruff format на 30k строк = бессмысленный диф), выбираем только ошибки уровня
+# "может упасть/нерабочий код". check-only, авто-фикс только точечный.
+target-version = "py312"
+line-length = 140
+
+[lint]
+select = ["E9", "F63", "F811", "F821", "F822", "F823", "F841", "F401"]
+# E9 syntax-level; F63 assert-on-tuple/literal; F811 redefinition; F821/F822/F823
+# undefined names; F841 unused local; F401 unused import (только явный мусор).
+ignore = []
+exclude = ["backups", "downloads", ".venv", ".venv-iot", "tests/spoken_examples.txt"]
+
+[lint.per-file-ignores]
+"alice_server/__init__.py" = ["F401"]
+"tools/*" = ["F401"]

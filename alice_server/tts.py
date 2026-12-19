@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -24,15 +25,56 @@ from .config import TtsCfg
 log = logging.getLogger("tts")
 
 
+def _prune_tts_cache(cache_dir, keep_days=30.0, now=None):
+    """Удаляет *.npz кэша синтеза старше keep_days; возвращает число удалённых."""
+    cutoff = (time.time() if now is None else now) - keep_days * 86400
+    removed = 0
+    for p in cache_dir.glob("*.npz"):
+        try:
+            if p.is_file() and p.stat().st_mtime < cutoff:
+                p.unlink()
+                removed += 1
+        except Exception:
+            continue
+    return removed
+
+
+def _cache_prune_due(writes, every=100):
+    """Пора ли чистить кэш: каждые every записей (0 - не пора)."""
+    return writes > 0 and writes % every == 0
+
+
 class Synthesizer:
     def __init__(self, cfg: TtsCfg, cache_dir: Path) -> None:
         self.cfg = cfg
         self.cache_dir = cache_dir / "tts_cache"
+        try:
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            _prune_tts_cache(self.cache_dir)
+        except Exception:
+            pass
         self._lock = threading.Lock()
+        self._client = None
+        self._cache_writes = 0
+        self._warm_after = 0.0
 
     # ------------------------------------------------------------ API
     def load(self) -> None:
         """Движки сетевые (f5/edge/openai), грузить при старте нечего."""
+
+    async def warm_local(self) -> tuple[np.ndarray, int] | None:
+        """После простоя загружаем голос без проигрывания, кэша фраз и облачного резерва."""
+        if not self.cfg.preload_local or self.cfg.engine != "openai" or time.monotonic() < self._warm_after:
+            return
+        url = urlsplit(self.cfg.base_url)
+        if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1")
+                or url.username is not None or url.query or url.fragment):
+            return
+        try:
+            async with asyncio.timeout(8):
+                return await self._openai("Да.", self.cfg.base_url)
+        except Exception as exc:
+            log.warning("Прогрев локального голоса отложен (%s)", type(exc).__name__)
 
     async def synth_pcm(self, text: str) -> tuple[np.ndarray, int]:
         text = _prepare(text)
@@ -47,7 +89,13 @@ class Synthesizer:
         if self.cfg.engine == "edge":
             pcm, rate = await self._edge(text)
         elif self.cfg.engine == "openai":
-            pcm, rate = await self._openai(text, self.cfg.base_url)
+            try:
+                pcm, rate = await self._openai(text, self.cfg.base_url)
+            except Exception:
+                if not self.cfg.fallback_base_url:
+                    raise
+                log.warning("Основной TTS недоступен, беру резервный", exc_info=True)
+                pcm, rate = await self._openai(text, self.cfg.fallback_base_url)
         elif self.cfg.engine == "f5":  # отдельный процесс tools/f5_server.py (клон голоса)
             pcm, rate = await self._openai(text, self.cfg.f5_url)
         else:
@@ -56,6 +104,9 @@ class Synthesizer:
         if self.cfg.cache:
             self.cache_dir.mkdir(parents=True, exist_ok=True)
             np.savez(cached, pcm=pcm.astype(np.float16), rate=rate)
+            self._cache_writes = getattr(self, "_cache_writes", 0) + 1
+            if _cache_prune_due(self._cache_writes):
+                _prune_tts_cache(self.cache_dir)
         return pcm, rate
 
     async def synth(self, text: str) -> bytes:
@@ -79,15 +130,17 @@ class Synthesizer:
         return await asyncio.to_thread(decode_to_pcm, bytes(mp3)), 48000
 
     async def _openai(self, text: str, base_url: str) -> tuple[np.ndarray, int]:
-        import httpx
+        if self._client is None:
+            import httpx
 
-        async with httpx.AsyncClient(timeout=60) as cl:
-            r = await cl.post(
-                base_url.rstrip("/") + "/audio/speech",
-                headers={"Authorization": f"Bearer {self.cfg.api_key}"},
-                json={"model": self.cfg.openai_model, "voice": self.cfg.voice, "input": text, "response_format": "wav"},
-            )
-            r.raise_for_status()
+            self._client = httpx.AsyncClient(timeout=60)
+        self._warm_after = time.monotonic() + 120
+        r = await self._client.post(
+            base_url.rstrip("/") + "/audio/speech",
+            headers={"Authorization": f"Bearer {self.cfg.api_key}"},
+            json={"model": self.cfg.openai_model, "voice": self.cfg.voice, "input": text, "response_format": "wav"},
+        )
+        r.raise_for_status()
         return await asyncio.to_thread(decode_to_pcm, r.content), 48000
 
 

@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import base64
 from functools import lru_cache
 from pathlib import Path
 
@@ -98,6 +99,23 @@ def client_to_json(m: dict) -> dict | None:
             "request": {"event": {"type": event.get("Type"), "text": event.get("Text"), "name": event.get("Name"),
                                   "payload": event.get("Payload") or {}}},
         }
+        state = (body.get("Request") or {}).get("DeviceState") or {}
+        payload["audio_player_state"] = state.get("AudioPlayer") or {}
+        payload["music_state"] = state.get("Music") or {}
+        raw_state = (body.get("Request") or {}).get("DeviceStateRaw")
+        if raw_state:
+            try:
+                raw = base64.b64decode(raw_state)
+                _, client_cls = _classes()
+                state_descriptor = client_cls.DESCRIPTOR.fields_by_name["Event"].message_type.fields_by_name[
+                    kind
+                ].message_type.fields_by_name["Request"].message_type.fields_by_name["DeviceState"].message_type
+                state_cls = message_factory.GetMessageClass(state_descriptor)
+                state = json_format.MessageToDict(state_cls.FromString(raw), preserving_proto_field_name=True)
+                payload["audio_player_state"] = state.get("AudioPlayer") or {}
+                payload["music_state"] = state.get("Music") or {}
+            except Exception:
+                pass
         if kind == "TextInput" and event.get("Type") in (None, "text_input"):
             payload["request"]["event"]["type"] = "text_input"
     return {"event": {"header": {"namespace": ns, "name": name, **header}, "payload": payload}}

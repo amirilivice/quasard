@@ -1,5 +1,5 @@
 # Скопируйте в config.toml и поправьте. Любой ключ можно переопределить переменной
-# окружения ALICE_<СЕКЦИЯ>_<КЛЮЧ>, например ALICE_LLM_API_KEY=gsk_...
+# окружения ALICE_<СЕКЦИЯ>_<КЛЮЧ>, например ALICE_LLM_API_KEY=...
 
 [server]
 host = "0.0.0.0"
@@ -18,33 +18,68 @@ engine = "gigaam"         # gigaam | openai
 model = "v3_e2e_rnnt"     # GigaAM v3 с пунктуацией; v3_e2e_ctc — чуть быстрее
 device = "auto"           # auto | cpu | cuda
 # Silero VAD: определяет конец фразы и вырезает тишину перед распознаванием
-vad_silence_ms = 700      # пауза, после которой фраза считается законченной
+vad_silence_ms = 1000      # пауза, после которой фраза считается законченной
 vad_threshold = 0.5
 max_utterance_ms = 10000
 no_speech_timeout_ms = 5000
+cloud_timeout_s = 10.0     # ожидание ответа от облака
+cloud_connect_timeout_s = 2.0  # ожидание подключения к внешнему распознавателю
+preload_local = false     # заранее загрузить GigaAM в фоне при облачном распознавании
+quick_questions = false   # разрешить быстрый локальный результат для справочных вопросов
+preview_questions = false # начать локальное распознавание в паузе, дождаться конца фразы
+local_model = "v3_e2e_rnnt"
+language = "ru"
+base_url = "http://127.0.0.1:8000/v1"
+api_key = ""
+vad_energy_db = -68.0
+partial_interval_ms = 300
 
 [llm]
-# Любой OpenAI-совместимый API со стримингом. Groq (бесплатно): ключ на https://console.groq.com/keys
-base_url = "https://api.groq.com/openai/v1"
-api_key = ""              # или переменная окружения GROQ_API_KEY
-model = "qwen/qwen3.8-27b"
+# DeepSeek Flash через OpenCode Go. Храните ключ только в закрытом config.toml или ALICE_LLM_API_KEY.
+base_url = "https://opencode.ai/inference/go/openai/v1"
+api_key = ""
+model = "deepseek-v4.1-flash"
 # OpenRouter (бесплатные модели с суффиксом :free):
 #   base_url = "https://openrouter.ai/api/v1", model = "qwen/...:free"
 # Локально через Ollama: base_url = "http://127.0.0.1:11434/v1", model = "qwen3:8b"
 temperature = 0.6
 max_tokens = 400
+# Время ожидания первой фразы для озвучки от основной и резервной модели в секундах
+first_token_timeout = 45.0
+fallback_base_url = "http://127.0.0.1:19137/v1"
+fallback_model = "qwen4-kolonka"
+fallback_first_token_timeout = 25.0
+# Включать только для локального сервера с кэшем запросов.
+preload_fallback = false
+# При preload_fallback и локальном резерве можно запустить его параллельно через заданное число мс.
+local_race_ms = 0
 history_turns = 8
 history_ttl_s = 300        # через 5 минут тишины диалог начинается заново
 listen_after_question = true
 hold_response_ms = 400     # сколько ждать конца ответа LLM после готовности первой фразы
-extra_body = { reasoning_effort = "none" }  # без «размышлений» Qwen; сервер не принял — поле уберётся само
+extra_body = {}  # Для OpenCode Go режим thinking отключается автоматически.
 # system_prompt = "..."
+plan_base_url = "http://127.0.0.1:19137/v1"
+plan_model = "qwen4-kolonka"
+plan_timeout_s = 20.0
+semantic_commands = true
+timeout_s = 60
+fallback_window_s = 60.0
+fallback_api_key = ""
+system_prompt_file = "system_prompt.txt"
 
 [tts]
-engine = "f5"              # f5 (клон голоса, tools/f5_server.py) | edge (онлайн, запасной) | openai
-f5_url = "http://127.0.0.1:8777/v1"
-f5_voice_id = "ref_voice_1"   # метка эталона для кэша; сменил голос — смени метку
-# edge: voice = "ru-RU-SvetlanaNeural", rate = "+0%"
+engine = "openai"          # openai (локальный Silero-сервис kolonka-tts) | f5 (клон голоса) | edge
+base_url = "http://127.0.0.1:8778/v1"
+preload_local = false      # тихий прогрев локального синтеза после простоя
+voice = "kseniya"          # динамик Silero: aidar, baya, kseniya, eugene, xenia
+# f5 (опция): f5_url = "http://127.0.0.1:8777/v1", f5_voice_id = "ref_voice_1" — метка эталона для кэша
+# edge (опция): voice = "ru-RU-SvetlanaNeural", rate = "+0%"
+cache = true
+rate = "+0%"
+api_key = ""
+openai_model = "tts-1"
+fallback_base_url = ""
 
 [device]
 # Используются, если нет данных, импортированных из HAR (tools/import_har.py)

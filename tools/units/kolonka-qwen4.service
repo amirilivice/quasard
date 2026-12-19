@@ -1,0 +1,42 @@
+[Unit]
+Description=Qwen4 35B A3B for local Emby plans on GTX 1070
+ConditionPathExists=/opt/kolonka-qwen4/settings.json
+StartLimitIntervalSec=600
+StartLimitBurst=3
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/kolonka-qwen4
+Environment=HOME=/tmp
+Environment=PYTHONPATH=/opt/kolonka-qwen4/runtime
+Environment=CUDA_CACHE_DISABLE=1
+ExecStart=/usr/bin/python3 -Bsu terminal/serve/server.py --engine strata --config /opt/kolonka-qwen4/settings.json --offline --host 127.0.0.1 --port 19137 --no-api-key
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+InaccessiblePaths=-/devel -/srv -/opt/kolonka
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+CapabilityBoundingSet=
+Nice=0
+# Share CPU with user.slice as well as system.slice during voice requests.
+Slice=-.slice
+CPUWeight=200
+LimitMEMLOCK=14G
+MemoryMax=16G
+MemorySwapMax=0
+OOMScoreAdjust=600
+TimeoutStopSec=30
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target

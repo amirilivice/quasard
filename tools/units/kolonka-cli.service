@@ -1,0 +1,15 @@
+[Unit]
+Description=Station Mini persistent local CLI connection
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/kolonka
+ExecStart=/opt/kolonka/.venv/bin/python /opt/kolonka/home/cli_service.py
+Restart=always
+RestartSec=2
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target
