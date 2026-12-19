@@ -2,7 +2,7 @@
    (планы, память, история, настройки, диагностика, о приложении). */
 const { createApp, reactive, ref, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
-const PANEL_VERSION = "3.44.0";
+const PANEL_VERSION = "3.45.0";
 
 function freshDrafts() {
   // Только в памяти текущей сессии. Переход на другой экран не отправляет форму.
@@ -2330,7 +2330,14 @@ const diagView = {
           <div v-if="store.diag.asr?.last">
             <dt>Последняя фраза</dt>
             <dd>{{ ({google: 'Gemini', gigaam: 'GigaAM', openai: 'OpenAI'})[store.diag.asr.last.backend] || 'Другой движок' }}
-              · {{ store.diag.asr.last.ms }} мс{{ store.diag.asr.last.recognized ? '' : ' · без текста' }}</dd>
+              <span v-if="store.diag.asr.last.prepared"> · начато в паузе</span>
+              · ожидание {{ store.diag.asr.last.ms }} мс{{ store.diag.asr.last.recognized ? '' : ' · без текста' }}</dd>
+          </div>
+          <div v-if="store.diag.asr?.last?.reply_ms != null">
+            <dt>До отправки звука ответа</dt>
+            <dd>{{ store.diag.asr.last.reply_ms }} мс после записи
+              <span v-if="store.diag.asr.last.quiet_ms != null"> · около {{ store.diag.asr.last.reply_ms + store.diag.asr.last.quiet_ms }} мс с паузой в конце речи</span>
+            </dd>
           </div>
           <div><dt>Пылесос</dt><dd>{{ store.diag.vacuum && typeof store.diag.vacuum === 'object'
             ? (store.diag.vacuum.state || 'Нет данных') + (store.diag.vacuum.battery != null ? ' · ' + store.diag.vacuum.battery + '%' : '')

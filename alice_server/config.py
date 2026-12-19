@@ -53,6 +53,7 @@ class AsrCfg:
     cloud_timeout_s: float = 10.0
     cloud_connect_timeout_s: float = 2.0
     quick_questions: bool = False  # Параллельное распознавание коротких вопросов
+    preview_questions: bool = False  # Локальная подготовка вопроса во время паузы
     preload_local: bool = False
 
 

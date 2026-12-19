@@ -81,6 +81,20 @@ def browse(username, password, mobile, shot_path):
             if shot_path:
                 page.screenshot(path=shot_path)
                 print("  screenshot:", shot_path)
+            # Synthetic diagnostics only. No calls to the devices for a timing display test.
+            sample = {"backend": "gigaam", "recognized": True, "prepared": True,
+                      "ms": 0, "reply_ms": 1250, "quiet_ms": 992}
+            page.route("**/assistant/diag", lambda route: route.fulfill(
+                json={"services": {}, "station": "online", "asr": {"local_ready": True, "last": sample}}), times=1)
+            page.locator(".station-card").click()
+            page.get_by_role("button", name="Проверить состояние", exact=True).click()
+            page.get_by_text("около 2242 мс", exact=False).wait_for(timeout=5000)
+            readings = page.locator(".device-readings").inner_text()
+            check("voice timing includes end pause separately", "1250 мс" in readings and "начато в паузе" in readings)
+            if mobile:
+                overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
+                check("mobile timing fits", overflow <= 1, "overflow_px=" + str(overflow))
+            page.get_by_role("button", name="Дом", exact=True).click()
             page.get_by_role("button", name="Чат", exact=True).click()
             page.wait_for_selector('input[aria-label="Вопрос или команда"]', timeout=15000)
             check("chat input after navigating to Chat", True)
