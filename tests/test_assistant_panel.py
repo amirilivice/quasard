@@ -515,6 +515,31 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         row = self.a.store.db.execute("SELECT status FROM jobs WHERE id=?", (jid,)).fetchone()
         self.assertEqual(row[0], "active")
 
+    async def test_diag_starts_service_log_and_device_checks_together(self):
+        import asyncio
+
+        await self.pair()
+        gate = asyncio.Barrier(3)
+
+        async def status(value, *args):
+            await gate.wait()
+            return value
+
+        svc = self.a.svc
+        svc.vacuum = None
+        svc.emby = None
+        svc.lotok = SimpleNamespace(_request=lambda *args: status({"state": "ready"}))
+        stats = {"warmed": True, "warming": False, "last_phrase_ms": 1050}
+        svc.dialog = SimpleNamespace(local_stats=lambda: stats)
+        with patch.object(assistant_panel, "_services", lambda: status({"bridge": "active"})), \
+                patch.object(assistant_panel, "_recent_errors", lambda: status([])):
+            response = await asyncio.wait_for(self.client.get("/assistant/diag"), 3)
+        data = response.json()
+        self.assertEqual(data["services"], {"bridge": "active"})
+        self.assertEqual(data["errors"], [])
+        self.assertEqual(data["lotok"], "ready")
+        self.assertEqual(data["local_llm"], stats)
+
     async def test_diag_probes_run_in_parallel(self):
         import asyncio as _asyncio
 

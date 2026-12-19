@@ -47,6 +47,8 @@ first_token_timeout = 45.0
 fallback_base_url = "http://127.0.0.1:19137/v1"
 fallback_model = "qwen4-kolonka"
 fallback_first_token_timeout = 25.0
+# Включать только для локального сервера с кэшем запросов.
+preload_fallback = false
 history_turns = 8
 history_ttl_s = 300        # через 5 минут тишины диалог начинается заново
 listen_after_question = true

@@ -80,6 +80,8 @@ class LlmCfg:
     fallback_base_url: str = ""
     fallback_model: str = ""
     fallback_api_key: str = ""
+    # Прогрев постоянных инструкций и кэш локальной резервной модели.
+    preload_fallback: bool = False
     # Локальная модель типизированных планов подбора Emby (Ollama на том же сервере).
     # Ответ строго проверяется по закрытому списку действий — см. emby_plan.py.
     plan_base_url: str = "http://127.0.0.1:11434/v1"

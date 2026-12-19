@@ -636,9 +636,6 @@ def router(assistant):
         device = identity(request)
         response.headers["Cache-Control"] = "no-store"
         svc = getattr(assistant, "svc", None)
-        result = {"services": await _services(), "errors": await _recent_errors(),
-                   "llm_fallback": bool(getattr(getattr(svc, "dialog", None), "_primary_retry_at", 0) > time.monotonic()),
-                   "connections": sum(len(v) for v in getattr(svc, "connections", {}).values()) if svc else 0}
         async def _vacuum_probe():
             try:
                 async with httpx.AsyncClient(timeout=2.5) as c:
@@ -666,7 +663,9 @@ def router(assistant):
             except Exception:  # noqa: BLE001
                 return "неизвестно"
 
-        probes = {}
+        # Статус служб, журнал и устройства независимы. Не задерживаем
+        # сетевые запросы ожиданием systemctl и journalctl под нагрузкой.
+        probes = {"services": _services(), "errors": _recent_errors()}
         if getattr(svc, "vacuum", None) is not None:
             probes["vacuum"] = _vacuum_probe()
         if getattr(svc, "lotok", None) is not None:
@@ -674,9 +673,13 @@ def router(assistant):
         if getattr(svc, "emby", None) is not None:
             probes["emby"] = _emby_probe()
             probes["tv"] = _tv_probe()
-        if probes:
-            for key, value in zip(probes, await asyncio.gather(*probes.values())):
-                result[key] = value
+        result = dict(zip(probes, await asyncio.gather(*probes.values())))
+        dialog = getattr(svc, "dialog", None)
+        result["llm_fallback"] = getattr(dialog, "_primary_retry_at", 0) > time.monotonic()
+        result["connections"] = sum(len(v) for v in getattr(svc, "connections", {}).values()) if svc else 0
+        local_stats = getattr(dialog, "local_stats", None)
+        if callable(local_stats) and isinstance(stats := local_stats(), dict):
+            result["local_llm"] = stats
         result["station"] = _station_status(assistant, device)
         recognizer = getattr(svc, "recognizer", None)
         if recognizer is not None:

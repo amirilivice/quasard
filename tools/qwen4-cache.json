@@ -1,0 +1,8 @@
+{
+  "user_args": [
+    "--conversation-cache-mib", "768",
+    "--conversation-cache-slots", "3",
+    "--conversation-cache-min-tokens", "480",
+    "--conversation-cache-min-free-mib", "2048"
+  ]
+}
