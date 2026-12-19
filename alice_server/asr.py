@@ -378,41 +378,50 @@ class Recognizer:
         return {"local_ready": self._local_ready, "last": self.last_decode,
                 "cooldown_s": max(0, int(self._cloud_down_until - time.monotonic()))}
 
+    def _result(self, start, backend, text):
+        # Do not keep audio, text or device identifiers in diagnostics.
+        self.last_decode = {"backend": backend, "ms": round((time.monotonic() - start) * 1000),
+                            "recognized": bool(text)}
+        return text
+
+    def _google_text(self, pcm):
+        # Отмена ожидания в asyncio не останавливает синхронный HTTP-запрос.
+        # Запоздавший результат не должен менять паузу после более нового вызова.
+        self._google_attempt = attempt = object()
+        try:
+            text = self._transcribe_google(pcm)
+        except Exception as exc:
+            if self._google_attempt is attempt:
+                self._note_cloud_failure(exc)
+            return ""
+        if self._google_attempt is attempt:
+            self._cloud_429s = 0
+            self._cloud_slow = 0
+            self._cloud_down_until = 0.0
+        text = _usable_transcript(text, self.cfg.language)
+        if not text:
+            log.info("Облачное ASR: непригодная транскрипция, пробую GigaAM на этой записи")
+        return text
+
     def transcribe_sync(self, pcm: np.ndarray) -> str:
         start = time.monotonic()
-
-        def result(backend, text):
-            # Do not keep audio, text or device identifiers in diagnostics.
-            self.last_decode = {"backend": backend, "ms": round((time.monotonic() - start) * 1000),
-                                "recognized": bool(text)}
-            return text
-
         if pcm.size < ASR_RATE // 5:
             return ""
         pcm = self._normalize(pcm)
         engine = self.cfg.engine
         if engine == "google" and time.monotonic() >= self._cloud_down_until:
-            try:
-                text = self._transcribe_google(pcm)
-            except Exception as exc:
-                self._note_cloud_failure(exc)
-            else:
-                self._cloud_429s = 0
-                self._cloud_slow = 0
-                self._cloud_down_until = 0.0
-                if text := _usable_transcript(text, self.cfg.language):
-                    return result(engine, text)
-                log.info("Облачное ASR: непригодная транскрипция, пробую GigaAM на этой записи")
+            if text := self._google_text(pcm):
+                return self._result(start, engine, text)
         elif engine == "openai":
             if text := _usable_transcript(self._transcribe_openai(pcm), self.cfg.language):
-                return result(engine, text)
+                return self._result(start, engine, text)
             log.info("Внешнее ASR: непригодная транскрипция, пробую GigaAM на этой записи")
         try:
             local = _usable_transcript(self._transcribe_local(pcm), self.cfg.language)
         except Exception:
-            result("gigaam", "")
+            self._result(start, "gigaam", "")
             raise
-        return result("gigaam", local)
+        return self._result(start, "gigaam", local)
 
     def _note_cloud_failure(self, exc: Exception) -> None:
         # Облако выключается на время, а не ретраится внутри фразы: 429 на бесплатном тарифе
@@ -430,7 +439,54 @@ class Recognizer:
                     "429" if status == 429 else type(exc).__name__, wait)
 
     async def transcribe(self, pcm: np.ndarray) -> str:
-        return await asyncio.to_thread(self.transcribe_sync, pcm)
+        start = time.monotonic()
+        if not (self.cfg.quick_questions and self.cfg.engine == "google" and self._local_ready
+                and _is_russian(self.cfg.language) and start >= self._cloud_down_until
+                and ASR_RATE // 2 <= pcm.size <= 7 * ASR_RATE):
+            return await asyncio.to_thread(self.transcribe_sync, pcm)
+
+        # Только финальная запись. Обе модели получают один и тот же звук.
+        # Для команд сохраняем приоритет облака и обычный резерв при сбое.
+        audio = self._normalize(pcm)
+        cloud = asyncio.create_task(asyncio.to_thread(self._google_text, audio))
+        local = asyncio.create_task(asyncio.to_thread(self._transcribe_local, audio))
+        try:
+            done, _ = await asyncio.wait((cloud, local), return_when=asyncio.FIRST_COMPLETED)
+            if cloud not in done and not local.exception():
+                text = _usable_transcript(local.result(), self.cfg.language)
+                if _quick_question(text):
+                    return self._result(start, "gigaam", text)
+            if text := await cloud:
+                return self._result(start, "google", text)
+            try:
+                return self._result(start, "gigaam", _usable_transcript(await local, self.cfg.language))
+            except Exception:
+                self._result(start, "gigaam", "")
+                raise
+        finally:
+            cloud.cancel()
+            local.cancel()
+            await asyncio.gather(cloud, local, return_exceptions=True)
+
+
+def _quick_question(text: str) -> bool:
+    """Узкие формы справочных вопросов. Не ускоряем диктовку, действия и составные фразы."""
+    phrase = text.lower().replace("ё", "е").strip(" ?.!")
+    if phrase.startswith("кто написал "):
+        phrase = re.sub(r'«([а-я -]+)»$', r"\1", phrase)
+    if not re.fullmatch(r"[а-я -]{6,100}", phrase):
+        return False
+    if re.search(r"\b(?:не|нет|или|потом|затем|а еще|отмен\w*|включ\w*|выключ\w*|"
+                 r"убер\w*|помой|постав\w*|запусти|сделай|прибав\w*|отправ\w*|"
+                 r"перемота\w*|продолж\w*|останов\w*|хватит|стоп|пауза|напомн\w*|"
+                 r"запомн\w*|запиш\w*|удал\w*|добав\w*|таймер\w*|будильник\w*|"
+                 r"пылесос\w*|лоток|телевизор\w*|музык\w*|эмби|фильм\w*|сериал\w*)\b", phrase):
+        return False
+    return bool(re.match(
+        r"^(?:почему|зачем|кто (?:такой|такая|написал|изобрел|открыл|был|придумал)|"
+        r"как (?:называется|работает|устроен\w*|выглядит|образуется)|что такое|"
+        r"какого цвета|какой прибор|какая (?:столица|планета|река|страна)|"
+        r"из чего (?:состо\w+|сделан\w*)|чем отлича\w+|в чем разница) [а-я]", phrase))
 
 
 _HALLUCINATIONS = (

@@ -64,7 +64,7 @@ class Synthesizer:
     def load(self) -> None:
         """Движки сетевые (f5/edge/openai), грузить при старте нечего."""
 
-    async def warm_local(self) -> None:
+    async def warm_local(self) -> tuple[np.ndarray, int] | None:
         """После простоя загружаем голос без проигрывания, кэша фраз и облачного резерва."""
         if not self.cfg.preload_local or self.cfg.engine != "openai" or time.monotonic() < self._warm_after:
             return
@@ -74,7 +74,7 @@ class Synthesizer:
             return
         try:
             async with asyncio.timeout(8):
-                await self._openai("Да.", self.cfg.base_url)
+                return await self._openai("Да.", self.cfg.base_url)
         except Exception as exc:
             log.warning("Прогрев локального голоса отложен (%s)", type(exc).__name__)
 

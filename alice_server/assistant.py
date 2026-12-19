@@ -356,8 +356,18 @@ class Assistant:
                 if self.svc.cfg.llm.preload_fallback:
                     self.background_task("local-model-warmup", self.svc.dialog.warm_local())
             if self.svc.cfg.tts.preload_local:
-                self.background_task("local-voice-warmup", self.svc.tts.warm_local())
+                self.background_task("local-voice-warmup", self._warm_voice())
         await asyncio.sleep(0)
+
+    async def _warm_voice(self):
+        audio = await self.svc.tts.warm_local()
+        cfg = self.svc.cfg.asr
+        if not (audio and cfg.quick_questions and cfg.preload_local and cfg.engine == "google"):
+            return
+        pcm, rate = audio
+        if rate == 48000 and self.svc.recognizer.diagnostics()["local_ready"]:
+            # Тестовая фраза проходит только через локальный декодер. Ни облака, ни диспетчера команд.
+            await asyncio.to_thread(self.svc.recognizer.local_variant, pcm[::3].copy())
 
     def _music_playing(self, device) -> bool:
         music = getattr(self.svc, "music", None)

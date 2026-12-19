@@ -25,6 +25,7 @@ no_speech_timeout_ms = 5000
 cloud_timeout_s = 10.0     # ожидание ответа от облака
 cloud_connect_timeout_s = 2.0  # ожидание подключения к Gemini
 preload_local = false     # заранее загрузить GigaAM в фоне при облачном распознавании
+quick_questions = false   # разрешить быстрый локальный результат для справочных вопросов
 local_model = "v3_e2e_rnnt"
 language = "ru"
 base_url = "http://127.0.0.1:8000/v1"

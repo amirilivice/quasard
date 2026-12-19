@@ -1,4 +1,6 @@
 """Validate the ASR result before allowing it to reach voice dispatch."""
+import asyncio
+import threading
 import unittest
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
@@ -9,6 +11,97 @@ from alice_server.asr import Recognizer
 from alice_server.config import AsrCfg
 from alice_server.uniproxy import UniproxySession
 import tests.test_voice_intent as voice
+
+
+class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.rec = Recognizer(AsrCfg(engine="google", quick_questions=True))
+        self.rec._local_ready = True
+        self.pcm = np.ones(32000, dtype=np.float32) * 0.1
+        self.release = threading.Event()
+        self.local_done = threading.Event()
+        self.online_done = threading.Event()
+
+        def slow_cloud(pcm):
+            self.release.wait(3)
+            self.online_done.set()
+            return "Облачный ответ"
+
+        def local(pcm):
+            self.local_done.set()
+            return self.text
+
+        self.text = "Кто написал роман «Война и мир»?"
+        self.rec._transcribe_local = Mock(side_effect=local)
+        self.rec._transcribe_google = Mock(side_effect=slow_cloud)
+
+    async def asyncTearDown(self):
+        self.release.set()
+
+    async def test_short_question_can_finish_before_cloud_and_late_result_is_ignored(self):
+        result = await asyncio.wait_for(self.rec.transcribe(self.pcm), 1)
+        self.assertEqual(result, self.text)
+        self.assertFalse(self.online_done.is_set())
+        self.release.set()
+        await asyncio.to_thread(self.online_done.wait, 1)
+        self.assertEqual(self.rec.diagnostics()["last"]["backend"], "gigaam")
+        self.rec._transcribe_local.assert_called_once()
+        self.rec._transcribe_google.assert_called_once()
+        np.testing.assert_array_equal(self.rec._transcribe_local.call_args.args[0],
+                                      self.rec._transcribe_google.call_args.args[0])
+
+    async def test_local_command_never_overrides_cloud(self):
+        self.text = "Убери кухню"
+        pending = asyncio.create_task(self.rec.transcribe(self.pcm))
+        self.assertTrue(await asyncio.to_thread(self.local_done.wait, 1))
+        await asyncio.sleep(.02)
+        self.assertFalse(pending.done())
+        self.release.set()
+        self.assertEqual(await pending, "Облачный ответ")
+        self.assertEqual(self.rec.last_decode["backend"], "google")
+
+    def test_only_plain_information_questions_are_eligible(self):
+        from alice_server.asr import _quick_question
+        for text in ("Почему лёд плавает?", "Какая столица Италии?", "Как работает двигатель?"):
+            self.assertTrue(_quick_question(text), text)
+        for text in ("Поставь таймер", "Включи фильм Дюна", "Почему не выключи свет",
+                     "Как работает таймер", "Что такое дождь, потом убери пол", "Кто написал это и помой кухню",
+                     "Что такое сон? Включи музыку!", "Почему ты не отвечаешь", "Кто написал «Стоп»"):
+            self.assertFalse(_quick_question(text), text)
+
+    async def test_cloud_failure_reuses_same_local_decode_and_cooldown(self):
+        self.text = "Останови пылесос"
+        self.rec._transcribe_google.side_effect = TimeoutError
+        self.assertEqual(await self.rec.transcribe(self.pcm), self.text)
+        self.assertGreater(self.rec.diagnostics()["cooldown_s"], 0)
+        self.rec._transcribe_local.assert_called_once()
+        self.assertEqual(await self.rec.transcribe(self.pcm), self.text)
+        self.rec._transcribe_google.assert_called_once()
+        self.assertEqual(self.rec._transcribe_local.call_count, 2)
+
+    async def test_local_failure_keeps_cloud_and_cold_decoder_is_not_started(self):
+        self.rec._transcribe_local.side_effect = RuntimeError
+        self.release.set()
+        self.assertEqual(await self.rec.transcribe(self.pcm), "Облачный ответ")
+        self.rec._transcribe_local.reset_mock()
+        self.rec._local_ready = False
+        self.assertEqual(await self.rec.transcribe(self.pcm), "Облачный ответ")
+        self.rec._local_ready = True
+        self.assertEqual(await self.rec.transcribe(np.ones(8 * 16000)), "Облачный ответ")
+        self.rec.cfg.quick_questions = False
+        self.assertEqual(await self.rec.transcribe(self.pcm), "Облачный ответ")
+        self.rec._transcribe_local.assert_not_called()
+
+    async def test_voice_warmup_uses_only_synthetic_pcm_without_changing_diagnostics(self):
+        from alice_server.assistant import Assistant
+        self.rec.cfg.preload_local = True
+        svc = SimpleNamespace(recognizer=self.rec, cfg=SimpleNamespace(asr=self.rec.cfg),
+                              tts=SimpleNamespace(warm_local=AsyncMock(return_value=(self.pcm, 48000))))
+        await Assistant._warm_voice(SimpleNamespace(svc=svc))
+        self.rec._transcribe_google.assert_not_called()
+        self.rec._transcribe_local.assert_called_once()
+        self.assertEqual(self.rec._transcribe_local.call_args.args[0].size, self.pcm[::3].size)
+        self.assertIsNone(self.rec.last_decode)
 
 
 class CloudTranscriptTests(unittest.TestCase):
