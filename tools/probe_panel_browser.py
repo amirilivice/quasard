@@ -3,8 +3,8 @@
 
 Сам создаёт одноразовый не-админ аккаунт (случайный пароль только в памяти
 процесса), логинится в http://127.0.0.1:9080/assistant/, доходит Дом -> Чат,
-собирает page/console ошибки, делает скриншот и в finally полностью вычищает:
-сессии, device-строки по всем таблицам, settings по снапшоту, аккаунт.
+собирает page/console ошибки, по запросу делает скриншот и очищает
+сессии и записи одноразовой учётки. Общие настройки дома не перезаписываются.
 
 Запуск только вручную из корня репо:
   KOLONKA_LIVE_E2E=1 .venv/bin/python tools/probe_panel_browser.py [скриншот-путь]
@@ -12,10 +12,9 @@
 Критерий чистоты: 0 page errors; одна консольная ошибка 401 до логина -
 ожидаемая проверка сессии, не отказ.
 """
-import hashlib
-import json
+from contextlib import closing
+from panel_probe_account import probe_account
 import os
-import secrets
 import sqlite3
 import sys
 import time
@@ -32,55 +31,29 @@ def check(name, ok, detail=""):
     print(("PASS " if ok else "FAIL ") + name + ((" :: " + detail) if detail else ""))
 
 
-def cleanup(con, username, device, snapshot):
-    tokens = [r[0] for r in con.execute(
-        "SELECT name FROM settings WHERE device='panel' AND value=?", (device,))]
-    with con:
-        for tok in tokens:
-            con.execute("DELETE FROM panel_sessions WHERE token=?", (tok,))
-        con.execute(
-            "DELETE FROM plan_steps WHERE plan_id IN (SELECT id FROM plans WHERE device=?)",
-            (device,),
-        )
-        for table in ("context", "events", "history", "items", "jobs", "memory",
-                      "outbox", "pet_log", "plans"):
-            con.execute("DELETE FROM " + table + " WHERE device=?", (device,))
-        con.execute("DELETE FROM settings WHERE device=?", (device,))
-        con.execute("DELETE FROM settings WHERE device='panel' AND value=?", (device,))
-        for d, n, v in snapshot:
-            con.execute("INSERT OR REPLACE INTO settings (device, name, value) VALUES (?,?,?)", (d, n, v))
-        con.execute("DELETE FROM accounts WHERE username=?", (username,))
-
-
 def main():
     if os.environ.get("KOLONKA_LIVE_E2E") != "1":
         print("REFUSED: manual gated probe (creates+removes a throwaway account on prod DB).")
         print("Run from repo root: KOLONKA_LIVE_E2E=1 .venv/bin/python tools/probe_panel_browser.py [--mobile] [screenshot_path]")
         return 2
     mobile = "--mobile" in sys.argv[1:]
-    shot_path = "/tmp/panel_live_probe.png"
+    shot_path = None
     for arg in sys.argv[1:]:
         if arg != "--mobile":
             shot_path = arg
-    username = "probe_br_" + secrets.token_hex(3)
-    password = secrets.token_urlsafe(18)
-    device = "acc:" + username
-    salt = secrets.token_hex(16)
-    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), bytes.fromhex(salt), 200_000).hex()
-
-    con = sqlite3.connect(DB, timeout=10)
-    con.row_factory = sqlite3.Row
-    snapshot = [[r["device"], r["name"], r["value"]] for r in
-                con.execute("SELECT device, name, value FROM settings").fetchall()]
-    accounts_before = con.execute("SELECT count(*) FROM accounts").fetchone()[0]
     try:
-        with con:
-            con.execute(
-                "INSERT INTO accounts (username, pass_hash, role, email, created) VALUES (?,?,?,?,?)",
-                (username, salt + "$" + digest, "user", "", time.time()),
-            )
-        check("probe account created", True, "accounts=" + str(accounts_before + 1))
+        with closing(sqlite3.connect(DB, timeout=10)) as con, probe_account(con) as credentials:
+            check("probe account created", True)
+            browse(*credentials, mobile, shot_path)
+        check("probe account and session removed", True)
+    except Exception as exc:
+        check("probe account or cleanup", False, type(exc).__name__)
+    print("RESULT " + ("ALL_PASS" if results and all(results) else "HAS_FAILURES") + " checks=" + str(len(results)))
+    return 0 if results and all(results) else 1
 
+
+def browse(username, password, mobile, shot_path):
+    try:
         from playwright.sync_api import sync_playwright
 
         console_errors = []
@@ -100,33 +73,50 @@ def main():
             page.get_by_role("button", name="Войти").click()
             page.wait_for_selector("text=Спросить колонку", timeout=15000)
             check("home screen after login", True)
+            page.wait_for_selector('.station-status[data-state="online"]', timeout=20000)
+            check("home shows connected station", True)
             if mobile:
                 overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")
                 check("mobile no horizontal overflow", overflow <= 1, "overflow_px=" + str(overflow))
-            page.screenshot(path=shot_path)
-            print("  screenshot:", shot_path)
+            if shot_path:
+                page.screenshot(path=shot_path)
+                print("  screenshot:", shot_path)
             page.get_by_role("button", name="Чат", exact=True).click()
             page.wait_for_selector('input[aria-label="Вопрос или команда"]', timeout=15000)
             check("chat input after navigating to Chat", True)
-            _box = page.locator('input[aria-label="Вопрос или команда"]')
-            _box.fill("привет как дела")
-            _t_send = time.time()
-            _box.press("Enter")
-            _answered = False
-            _degraded = False
-            while time.time() - _t_send < 75:
-                _msgs = page.evaluate("() => Array.from(document.querySelectorAll('.bubble.assistant')).filter(e => !e.classList.contains('muted')).map(e => e.innerText).filter(Boolean)")
-                _joined = " ".join(_msgs)
-                if "Модель сейчас молчит" in _joined:
-                    _degraded = True
-                    break
-                if _joined.strip():
-                    _answered = True
-                    break
-                page.wait_for_timeout(1000)
-            check("chat send answered in UI", _answered and not _degraded,
-                  "dt=%.1fs" % (time.time() - _t_send) + (" degraded" if _degraded else ""))
-            page.screenshot(path=shot_path + ".chat.png")
+            # This fake request never reaches the household, even on a failed assertion.
+            page.evaluate("""() => {
+                const original = window.fetch;
+                window.fetch = (url, opts) => {
+                    if (!url.endsWith('/assistant/ask')) return original(url, opts);
+                    window.fetch = original;
+                    window.probeSignal = opts.signal;
+                    return new Promise((resolve, reject) => opts.signal.addEventListener(
+                        'abort', () => reject(new DOMException('Aborted', 'AbortError')), {once: true}));
+                };
+            }""")
+            box = page.locator('input[aria-label="Вопрос или команда"]')
+            box.fill("тест отмены")
+            box.press("Enter")
+            page.wait_for_selector(".chat-log [role=status] span", timeout=8000)
+            check("chat elapsed shown while pending", True)
+            page.get_by_role("button", name="Дом", exact=True).click()
+            page.get_by_role("button", name="Чат", exact=True).click()
+            page.get_by_role("button", name="Не ждать", exact=True).click()
+            page.locator(".bubble.notice", has_text="Команда могла выполниться").wait_for(timeout=4000)
+            check("chat request aborted after navigation", page.evaluate("() => window.probeSignal.aborted"))
+            answers = page.locator(".bubble.assistant:not(.muted) .bubble-text")
+            count = answers.count()
+            box.fill("привет как дела")
+            started = time.monotonic()
+            box.press("Enter")
+            answers.nth(count).wait_for(timeout=75000)
+            answer = answers.nth(count).inner_text().strip()
+            check("chat new answer in UI", bool(answer) and "Модель сейчас молчит" not in answer
+                  and "Сейчас не получилось ответить" not in answer and answer != "Ответ пуст.",
+                  "dt=%.1fs" % (time.monotonic() - started))
+            if shot_path:
+                page.screenshot(path=shot_path + ".chat.png")
             if not mobile:
                 _tour = (("Записи", "Записи"), ("Таймеры", "Таймеры и напоминания"),
                          ("Сценарии", "Сценарии"), ("Устройства", "Состояние"))
@@ -147,7 +137,8 @@ def main():
                 page.wait_for_selector("dialog.guard-overlay", timeout=10000)
                 _dlg_text = page.evaluate("() => document.querySelector('dialog.guard-overlay')?.innerText || ''")
                 check("draft guard dialog on leaving editor", "Несохранённые изменения" in _dlg_text)
-                page.screenshot(path=shot_path + ".guard.png")
+                if shot_path:
+                    page.screenshot(path=shot_path + ".guard.png")
                 page.get_by_role("button", name="Продолжить редактирование", exact=True).click()
                 page.wait_for_timeout(800)
                 _still = page.evaluate("() => document.body.innerText.includes('Выключить телевизор')")
@@ -218,27 +209,6 @@ def main():
               "console_errors=" + str(len(console_errors)) + " (pre-login 401 expected)")
     except Exception as e:
         check("browser flow", False, type(e).__name__)
-    finally:
-        try:
-            cleanup(con, username, device, snapshot)
-            left = con.execute("SELECT count(*) FROM accounts WHERE username=?", (username,)).fetchone()[0]
-            total = con.execute("SELECT count(*) FROM accounts").fetchone()[0]
-            left_rows = 0
-            for table in ("context", "events", "history", "items", "jobs", "memory",
-                          "outbox", "pet_log", "plans"):
-                left_rows += con.execute(
-                    "SELECT count(*) FROM " + table + " WHERE device=?", (device,)).fetchone()[0]
-            check("probe account removed", left == 0)
-            check("no probe rows left", left_rows == 0, "rows=" + str(left_rows))
-            check("accounts count restored", total == accounts_before,
-                  "before=" + str(accounts_before) + " after=" + str(total))
-        except Exception as e:
-            check("cleanup", False, type(e).__name__)
-        con.close()
-
-    print("RESULT " + ("ALL_PASS" if results and all(results) else "HAS_FAILURES")
-          + " checks=" + str(len(results)))
-    return 0 if results and all(results) else 1
 
 
 if __name__ == "__main__":

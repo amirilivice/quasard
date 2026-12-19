@@ -112,6 +112,18 @@ async def _today_payload(assistant, device: str) -> dict:
             "timezone": assistant.tz}
 
 
+def _station_status(assistant, device):
+    """Report one live household connection without exposing station IDs."""
+    connections = getattr(assistant.svc, "connections", {})
+    active = {key: len(sessions) for key, sessions in connections.items() if sessions}
+    if not active:
+        return "offline"
+    station, shared = assistant.store.household(device)
+    if not shared or active != {station: 1}:
+        return "ambiguous"
+    return "online"
+
+
 def _today_local(assistant, device):
     jobs = assistant.store.jobs(device, statuses=("active", "paused", "ringing", "notifying"))
     timeline = sorted(({"kind": j["kind"], "label": j["label"], "due": j["due"], "status": j["status"]}
@@ -119,7 +131,7 @@ def _today_local(assistant, device):
     steps = 0
     for plan in assistant.store.plans(device, statuses=("planned", "running")):
         steps += sum(1 for s in assistant.store.steps(plan["id"]) if s["status"] in ("pending", "waiting"))
-    return {"timeline": timeline,
+    return {"timeline": timeline, "station": _station_status(assistant, device),
             "todos": len(assistant.store.items(device, "todo")),
             "shopping": len(assistant.store.items(device, "shopping")),
             "steps": steps}
@@ -149,10 +161,16 @@ async def _capture(*args: str) -> str:
 async def _services() -> dict:
     listing = await _capture("systemctl", "list-units", "--type=service", "--all",
                              "--no-legend", "kolonka-*")
-    names = [line.split()[0] for line in listing.splitlines() if line.strip()]
     result = {}
-    for name in names[:12]:
-        result[name] = (await _capture("systemctl", "is-active", name)).strip() or "unknown"
+    for line in listing.splitlines():
+        fields = line.lstrip("● ").split()
+        if len(fields) < 3 or not fields[0].startswith("kolonka-") or not fields[0].endswith(".service"):
+            continue
+        name, _, state = fields[:3]
+        # The scheduled guard exits after each successful run.
+        if name == "kolonka-liveness.service" and state in ("inactive", "activating"):
+            continue
+        result[name] = state
     return result
 
 
@@ -160,7 +178,7 @@ async def _recent_errors() -> list:
     args = ["journalctl", "--since", "-24 hours", "-p", "err", "--no-pager", "-n", "20",
             "-u", "kolonka-bridge", "-u", "kolonka-wake", "-u", "kolonka-tts"]
     listing = await _capture(*args)
-    return [_scrub(line.strip()) for line in listing.splitlines() if line.strip()]
+    return [_scrub(line.strip()) for line in listing.splitlines() if line.strip() and line.strip() != "-- No entries --"]
 
 
 log = logging.getLogger(__name__)
@@ -283,14 +301,17 @@ def router(assistant):
         row = assistant.store.db.execute("SELECT expires FROM panel_sessions WHERE token=?", (token,)).fetchone()
         if not row or row[0] < time.time():
             raise HTTPException(401, "Нужен логин и пароль.")
-        # Seans prodlyaetsya pri aktivnom ispolzovanii — tokshchennyy polzovatel ne loseit vhod.
-        if row[0] < time.time() + 15 * 86400:
-            assistant.store.db.execute("UPDATE panel_sessions SET expires=? WHERE token=?",
-                                       (time.time() + 30 * 86400, token))
-        # Сервер сам хранит сопоставление сеанса и устройства, без доверия данным клиента.
+        # A session belonging to a removed account must not be renewed.
         device = assistant.store.setting("panel", token, None)
-        if not device:
+        if not isinstance(device, str) or not device or (device.startswith("acc:") and not role_of(device)):
+            with assistant.store.db:
+                assistant.store.db.execute("DELETE FROM panel_sessions WHERE token=?", (token,))
+                assistant.store.db.execute("DELETE FROM settings WHERE device='panel' AND name=?", (token,))
             raise HTTPException(401, "Сеанс истёк")
+        if row[0] < time.time() + 15 * 86400:
+            with assistant.store.db:
+                assistant.store.db.execute("UPDATE panel_sessions SET expires=? WHERE token=?",
+                                           (time.time() + 30 * 86400, token))
         if request.method != "GET":
             origin = request.headers.get("origin")
             if origin and urlparse(origin).netloc != request.headers.get("host"):
@@ -607,8 +628,9 @@ def router(assistant):
         return {"digest": await assistant.weekly_report(device)}
 
     @api.get("/diag")
-    async def diag(request: Request):
-        identity(request)
+    async def diag(request: Request, response: Response):
+        device = identity(request)
+        response.headers["Cache-Control"] = "no-store"
         svc = getattr(assistant, "svc", None)
         result = {"services": await _services(), "errors": await _recent_errors(),
                    "llm_fallback": bool(getattr(getattr(svc, "dialog", None), "_primary_retry_at", 0) > time.monotonic()),
@@ -651,6 +673,10 @@ def router(assistant):
         if probes:
             for key, value in zip(probes, await asyncio.gather(*probes.values())):
                 result[key] = value
+        result["station"] = _station_status(assistant, device)
+        recognizer = getattr(svc, "recognizer", None)
+        if recognizer is not None:
+            result["asr"] = recognizer.diagnostics()
         return result
 
     @api.post("/item")
@@ -1090,7 +1116,12 @@ def router(assistant):
             answer = "Сейчас не получилось ответить."
         if not degraded:
             assistant.record(device, text, answer)
-        spoken = assistant.speak_on_station(answer) if data.get("say_out") and not degraded else False
+        # A cancelled browser request cannot undo actions already executed.
+        # Avoid starting a new announcement once the client is gone.
+        spoken = False
+        if data.get("say_out") and not degraded and not await request.is_disconnected():
+            if _station_status(assistant, device) == "online":
+                spoken = assistant.speak_on_station(answer)
         return {"ok": True, "answer": answer, "spoken": spoken}
 
     @api.post("/logout")

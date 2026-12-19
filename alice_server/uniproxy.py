@@ -325,7 +325,11 @@ class UniproxySession:
             for t in list(self._tasks):
                 t.cancel()
             self._forget_reference()
-            self.svc.connections.get(self.device_id, set()).discard(self)
+            sessions = self.svc.connections.get(self.device_id)
+            if sessions is not None:
+                sessions.discard(self)
+                if not sessions:
+                    del self.svc.connections[self.device_id]
             if self._traffic:
                 self._traffic.close()
             log.info("WS отключение: device=%s ssid=%s", self.device_id, self.session_id)

@@ -45,6 +45,116 @@ class PanelTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("SameSite=lax", response.headers["set-cookie"])
         return response
 
+    async def test_removed_account_session_is_rejected_before_refresh(self):
+        await self.pair()
+        db = self.a.store.db
+        with db:
+            db.execute("DELETE FROM accounts WHERE username='tester'")
+            db.execute("UPDATE panel_sessions SET expires=?", (time.time() + 10,))
+        self.assertEqual((await self.client.get("/assistant/data")).status_code, 401)
+        self.assertFalse(db.execute("SELECT 1 FROM panel_sessions").fetchone())
+        self.assertFalse(db.execute("SELECT 1 FROM settings WHERE device='panel'").fetchone())
+
+    async def test_probe_cleanup_preserves_household_writes_and_other_logins(self):
+        from tools.panel_probe_account import probe_account
+        await self.pair()
+        db = self.a.store.db
+        with self.assertRaisesRegex(RuntimeError, "simulate interruption"):
+            with probe_account(db) as (username, password):
+                other = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.app), base_url="http://assistant.local")
+                self.addAsyncCleanup(other.aclose)
+                self.assertEqual((await other.post("/assistant/login", json=dict(username=username, password=password))).status_code, 200)
+                self.a.store.set_setting("station", "notifications", True)
+                self.a.store.set_setting("acc:" + username, "test", "yes")
+                self.a.store.add_job("station", "timer", "Чай", time.time() + 3600)
+                raise RuntimeError("simulate interruption")
+        self.assertTrue(self.a.store.setting("station", "notifications"))
+        self.assertEqual(len(self.a.store.jobs("station")), 1)
+        self.assertEqual((await self.client.get("/assistant/data")).status_code, 200)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM panel_sessions").fetchone()[0], 1)
+        self.assertIsNone(self.a.store.setting("acc:" + username, "test"))
+        self.assertEqual((await other.get("/assistant/data")).status_code, 401)
+        self.assertFalse(db.execute("SELECT 1 FROM accounts WHERE username=?", (username,)).fetchone())
+
+    async def test_household_commands_in_isolated_database(self):
+        # The real panel shares a station's jobs and items across all accounts.
+        # Run destructive smoke cases here, never against a logged-in home.
+        await self.pair()
+        self.a.svc.connections["mini"] = {object()}
+        self.a.svc.cfg.memory.enabled = False
+
+        async def ask(text):
+            r = await self.client.post("/assistant/ask", json={"text": text})
+            self.assertEqual(r.status_code, 200)
+            self.assertFalse(r.json()["spoken"])
+            return r.json()["answer"].lower()
+
+        for count, cancel in ((1, "отмени таймер"), (2, "отмени все таймеры")):
+            for n in range(count):
+                await ask(f"поставь таймер на {n + 30} минут")
+            jobs = self.a.store.jobs("mini")
+            self.assertEqual(len(jobs), count)
+            await ask(cancel)
+            self.assertEqual([self.a.store.job(j["id"], "mini")["status"] for j in jobs], ["cancelled"] * count)
+
+        for kind, write, read, marker in (
+            ("shopping", "добавь в покупки молоко", "список покупок", "молоко"),
+            ("note", "запиши заметку купить хлеб", "мои заметки", "хлеб"),
+            ("todo", "добавь дело купить чай", "мои дела", "чай"),
+        ):
+            await ask(write)
+            self.assertEqual(len(self.a.store.items("mini", kind)), 1)
+            self.assertIn(marker, await ask(read))
+        await ask("напомни мне через 30 минут купить сыр")
+        self.assertIn("сыр", await ask("покажи напоминания"))
+        await ask("поставь будильник на завтра в 7:30")
+        self.assertRegex(await ask("покажи будильники"), "7:30|семь")
+        self.assertEqual({j["kind"] for j in self.a.store.jobs("mini")}, {"reminder", "alarm"})
+        await ask("запомни: марина любит чай")
+        self.assertTrue(self.a.store.memories("mini"))
+        self.assertIn("марина", await ask("что ты помнишь про марину?"))
+        scenario = {"label": "Кино", "actions": ["tv_on"]}
+        for scenarios in ([scenario], []):
+            result = await self.client.post("/assistant/settings", json={"custom_scenarios": scenarios})
+            self.assertEqual(result.status_code, 200)
+            data = (await self.client.get("/assistant/data")).json()
+            self.assertEqual([x["label"] for x in data["custom_scenarios"]], [x["label"] for x in scenarios])
+
+    async def test_station_state_is_live_even_when_daily_summary_is_cached(self):
+        await self.pair()
+        svc = self.a.svc
+        with patch.object(webtools, "current_brief", _silent_brief):
+            for sessions, expected in ((set(), "offline"), ({object()}, "online"),
+                                       ({object(), object()}, "ambiguous"), (set(), "offline")):
+                svc.connections["mini"] = sessions
+                today = (await self.client.get("/assistant/today")).json()
+                self.assertEqual(today["station"], expected)
+            svc.connections = {"first": {object()}, "second": {object()}}
+            self.assertEqual((await self.client.get("/assistant/today")).json()["station"], "ambiguous")
+        with patch.object(assistant_panel, "_capture", return_value=""):
+            diag = await self.client.get("/assistant/diag")
+        self.assertEqual(diag.json()["station"], "ambiguous")
+        self.assertEqual(diag.headers["cache-control"], "no-store")
+
+    async def test_diag_handles_failed_unit_bullet_and_idle_guard(self):
+        listing = ("● kolonka-wake.service loaded failed failed Wake\n"
+                   "  kolonka-liveness.service loaded inactive dead Guard\n"
+                   "  kolonka-bridge.service loaded active running Bridge")
+        with patch.object(assistant_panel, "_capture", return_value=listing):
+            self.assertEqual(await assistant_panel._services(),
+                             {"kolonka-wake.service": "failed", "kolonka-bridge.service": "active"})
+        with patch.object(assistant_panel, "_capture", return_value="-- No entries --"):
+            self.assertEqual(await assistant_panel._recent_errors(), [])
+
+    async def test_say_out_requires_a_connected_client_and_single_station(self):
+        await self.pair()
+        self.a.svc.connections["mini"] = {object()}
+        for disconnected, count, spoken in ((True, 1, False), (False, 2, False), (False, 1, True)):
+            self.a.svc.connections["mini"] = {object() for _ in range(count)}
+            with patch("starlette.requests.Request.is_disconnected", return_value=disconnected):
+                r = await self.client.post("/assistant/ask", json={"text": "сколько будет два плюс два", "say_out": True})
+            self.assertIs(r.json()["spoken"], spoken)
+
     async def test_login_cookie_is_persistent_without_secure_flag(self):
         response = await self.pair()
         parts = [p.strip().lower() for p in response.headers["set-cookie"].split(";")]

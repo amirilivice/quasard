@@ -5,12 +5,12 @@
 - TTS: крошечный синтез «Привет» в Никуда (байты отбрасываются), замер dt.
 - Vacuum: GET /status локального сервиса (battery/state).
 - ZGPD-прокси: GET / - любой HTTP-ответ значит процесс жив (роута корня нет).
-- Emby на ТВ: GET /System/Info/Public без авторизации; недоступность ТВ -
-  WARN (standby в простое норма), не FAIL.
+- Emby: GET /System/Info сервера из настроек интеграции. Не включает телевизор.
 
 Запуск: .venv/bin/python tools/probe_integrations.py (lotok-проба импортирует клиент моста)
 Exit 0 - все обязательные пробы живы; 1 - есть FAIL.
 """
+import io
 import json
 import sys
 import time
@@ -68,10 +68,11 @@ def vacuum_probe():
         try:
             d = json.loads(raw.decode())
             safe = {k: d[k] for k in ("battery", "state", "charging") if k in d}
+            ok = bool(safe.get("state"))
             if safe:
                 detail += " " + str(safe)
         except Exception:
-            pass
+            ok = False
     report("vacuum status", "PASS" if ok else "FAIL", detail)
 
 
@@ -83,15 +84,15 @@ def zgpd_probe():
 
 
 def emby_probe():
-    st, raw, dt = http("GET", "http://192.168.200.33:8096/System/Info/Public", timeout=8)
-    if st == 200:
-        try:
-            ver = json.loads(raw.decode()).get("Version", "?")
-        except Exception:
-            ver = "?"
-        report("emby tv public", "PASS", "version=" + str(ver))
-    else:
-        report("emby tv public", "WARN", "unreachable status=" + str(st) + " (standby?) dt=%.2fs" % dt)
+    import asyncio
+    from alice_server.emby import Emby
+
+    try:
+        info = asyncio.run(Emby()._request("GET", "/System/Info"))
+        version = info.get("Version") if isinstance(info, dict) else None
+        report("emby server", "PASS" if version else "FAIL", "version=" + str(version))
+    except Exception as exc:
+        report("emby server", "FAIL", type(exc).__name__)
 
 
 def wake_probe():
@@ -142,15 +143,10 @@ def asr_probe():
         if st != 200:
             report("asr cloud synth", "FAIL", "tts status=" + str(st))
             return
-        tmp = ROOT / "data" / ".asr_probe_tmp.wav"
-        tmp.write_bytes(raw)
-        try:
-            with wave.open(str(tmp), "rb") as w:
-                frames = w.readframes(w.getnframes())
-                rate = w.getframerate()
-                ch = w.getnchannels()
-        finally:
-            tmp.unlink(missing_ok=True)
+        with wave.open(io.BytesIO(raw), "rb") as w:
+            frames = w.readframes(w.getnframes())
+            rate = w.getframerate()
+            ch = w.getnchannels()
         sig = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
         if ch > 1:
             sig = sig[::ch]
@@ -158,23 +154,22 @@ def asr_probe():
             n_new = int(round(len(sig) * 16000 / rate))
             sig = np.interp(np.linspace(0, len(sig) - 1, n_new), np.arange(len(sig)), sig)
         pcm = np.concatenate([np.zeros(8000, dtype=np.float32), sig, np.zeros(8000, dtype=np.float32)])
-        rec = Recognizer(cfg.asr, state_dir=str(cfg.data_path))
-        t0 = time.time()
+        # Never write synthetic failures into the production cooldown file.
+        rec = Recognizer(cfg.asr)
         text = asyncio.run(rec.transcribe(pcm))
-        ok = "привет" in (text or "").lower()
-        report("asr cloud synth", "PASS" if ok else "FAIL",
-               "dt=%.1fs" % (time.time() - t0) + " text=" + repr((text or "")[:40]))
-        import copy as _copy
-        import tempfile as _tempfile
-
-        dead = _copy.deepcopy(cfg.asr)
-        dead.base_url = "http://127.0.0.1:8799/v1beta"
-        rec_dead = Recognizer(dead, state_dir=_tempfile.mkdtemp())
-        t0 = time.time()
-        text_fb = asyncio.run(rec_dead.transcribe(pcm))
-        ok_fb = "привет" in (text_fb or "").lower()
-        report("asr local fallback (dead cloud)", "PASS" if ok_fb else "FAIL",
-               "dt=%.1fs" % (time.time() - t0) + " text=" + repr((text_fb or "")[:40]))
+        info = rec.diagnostics()["last"]
+        ok = info["backend"] == cfg.asr.engine and "привет" in (text or "").lower()
+        report("asr primary", "PASS" if ok else "FAIL",
+               "engine=" + info["backend"] + " dt=" + str(info["ms"]) + "ms")
+        if cfg.asr.engine == "google":
+            from unittest.mock import patch
+            with patch.object(rec, "_transcribe_google", side_effect=TimeoutError()):
+                rec._cloud_down_until = 0
+                text_fb = asyncio.run(rec.transcribe(pcm))
+            fallback = rec.diagnostics()["last"]
+            ok_fb = fallback["backend"] == "gigaam" and "привет" in (text_fb or "").lower()
+            report("asr local fallback (simulated timeout)", "PASS" if ok_fb else "FAIL",
+                   "dt=" + str(fallback["ms"]) + "ms")
     except Exception as e:
         report("asr cloud synth", "FAIL", type(e).__name__)
 

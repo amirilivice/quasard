@@ -2,7 +2,7 @@
    (планы, память, история, настройки, диагностика, о приложении). */
 const { createApp, reactive, ref, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
-const PANEL_VERSION = "3.40.0";
+const PANEL_VERSION = "3.42.0";
 
 function freshDrafts() {
   // Только в памяти текущей сессии. Переход на другой экран не отправляет форму.
@@ -31,6 +31,7 @@ const store = reactive({
   isError: false,
   messages: [],
   askBusy: false,
+  askElapsed: 0,
   chatDraft: "",
   chatFocusDraft: false,
   chatFailure: null,
@@ -56,7 +57,27 @@ const store = reactive({
   diagAt: 0,
 });
 
+// The chat component unmounts on navigation. Its request belongs to the login session.
+let activeAsk = null;
+function finishAsk(ask) {
+  if (activeAsk !== ask) return;
+  clearInterval(ask.clock);
+  activeAsk = null;
+  store.askBusy = false;
+  store.askElapsed = 0;
+}
+function cancelAsk(silent = false) {
+  const ask = activeAsk;
+  if (!ask) return;
+  finishAsk(ask);
+  ask.ctrl.abort();
+  if (!silent) store.messages.push({
+    role: "notice", text: "Ожидание остановлено. Команда могла выполниться. Проверь результат перед повтором.",
+  });
+}
+
 function resetChatSession() {
+  cancelAsk(true);
   store.chatSession++;
   store.messages = [];
   store.chatDraft = "";
@@ -99,11 +120,10 @@ function applyTheme(t) {
 LIGHT_MQ.addEventListener("change", () => { if (store.theme === "system") applyTheme("system"); });
 applyTheme(localStorage.getItem(THEME_KEY) || "light");
 
-async function api(path, body, timeoutMs = 30000) {
+async function api(path, body, timeoutMs = 30000, ctrl = new AbortController()) {
   const session = store.chatSession;
-  const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  let r;
+  let r, d;
   try {
     r = await fetch("/assistant/" + path, {
       method: body ? "POST" : "GET",
@@ -112,14 +132,18 @@ async function api(path, body, timeoutMs = 30000) {
       credentials: "same-origin",
       signal: ctrl.signal,
     });
+    try { d = await r.json(); }
+    catch (e) {
+      if (e.name === "AbortError" || r.ok) throw e;
+      d = {};
+    }
   } catch (e) {
+    if (e.name === "SyntaxError") throw new Error("Сервер прислал неполный ответ.");
     if (e.name === "AbortError") throw new Error("Сервер долго не отвечает. Попробуй снова.");
     throw new Error("Нет связи с сервером. Проверь сеть и попробуй снова.");
   } finally {
     clearTimeout(timer);
   }
-  let d = {};
-  try { d = await r.json(); } catch (e) { /* пустое тело */ }
   if (session !== store.chatSession) throw new Error("Сеанс завершён.");
   if (!r.ok) {
     // Протухшая сессия должна возвращать на экран сопряжения, а не крутить тосты.
@@ -352,7 +376,13 @@ const loginView = {
     </main>`,
 };
 
-// Время последней сводки не сообщает, подключена ли колонка.
+function stationLabel(state) {
+  if (state === "online") return "На связи";
+  if (state === "offline") return "Нет связи с колонкой";
+  if (state === "ambiguous") return "Колонка не определена";
+  return "Связь не проверена";
+}
+
 const homeView = {
   setup() {
     const today = ref(null);
@@ -447,7 +477,7 @@ const homeView = {
       if (target === "scenarios") store.scenarioFrom = "home";
       store.screen = target;
     }
-    return { today, todayAt, todayFailed, todayLoading, loadToday, stamp, otherDay, time, statusLabel, next, others,
+    return { stationLabel, today, todayAt, todayFailed, todayLoading, loadToday, stamp, otherDay, time, statusLabel, next, others,
       now, counts, extras, dayEmpty, freshness, resume, goto };
   },
   template: `
@@ -457,7 +487,9 @@ const homeView = {
         <div class="station-copy">
           <h2 id="stationName">Станция Мини</h2>
           <button type="button" class="station-card" @click="goto('diag', $event)">
-            <span class="station-status">Состояние связи неизвестно</span>
+            <span class="station-status" role="status" :data-state="todayFailed ? '' : today?.station">
+              {{ stationLabel(todayFailed ? null : today?.station) }}
+            </span>
             <ui-icon name="right"/>
           </button>
           <button type="button" class="home-chat" @click="goto('chat', $event)">
@@ -594,23 +626,30 @@ const chatView = {
       const session = store.chatSession;
       store.chatFailure = null;
       store.askBusy = true;
+      const ask = { ctrl: new AbortController(), sayOut: store.sayOut };
+      activeAsk = ask;
+      const start = performance.now();
+      store.askElapsed = 0;
+      ask.clock = setInterval(() => {
+        if (activeAsk === ask) store.askElapsed = Math.floor((performance.now() - start) / 1000);
+      }, 1000);
       followLog(true);
       try {
-        const r = await api("ask", { text, say_out: store.sayOut }, 120000);
-        if (store.chatSession !== session) return;
+        const r = await api("ask", { text, say_out: ask.sayOut }, 120000, ask.ctrl);
+        if (activeAsk !== ask || store.chatSession !== session) return;
         store.messages.push({ role: "assistant", text: r.answer || "Ответ пуст." });
-        if (store.sayOut && !r.spoken) speak(r.answer);
+        if (ask.sayOut && store.sayOut && !r.spoken) speak(r.answer);
       } catch (e) {
-        if (store.chatSession !== session) return;
+        if (activeAsk !== ask || store.chatSession !== session) return;
         store.chatFailure = { text, uncertain: !e.status || e.status >= 500, reason: e.message };
       } finally {
-        if (store.chatSession === session) store.askBusy = false;
+        finishAsk(ask);
       }
     }
     function saveSayOut() {
       try { localStorage.setItem("say_out", store.sayOut ? "1" : "0"); } catch (e) { /* приватный режим */ }
     }
-    return { store, draft, input, log, noVoice, prompts, prefill, send, saveSayOut,
+    return { store, draft, input, log, noVoice, prompts, prefill, send, cancelAsk, saveSayOut,
       awayFromLatest, jumpToLatest, syncLatest };
   },
   template: `
@@ -622,7 +661,7 @@ const chatView = {
       <div ref="log" id="conversationLog" class="chat-log" role="log" tabindex="0"
            aria-label="История разговора" aria-live="polite" @scroll.passive="syncLatest">
         <div v-for="(m, i) in store.messages" :key="i" class="bubble" :class="m.role">
-          <span class="chat-speaker">{{ m.role === 'user' ? 'Ты' : 'Колонка' }}</span>
+          <span v-if="m.role !== 'notice'" class="chat-speaker">{{ m.role === 'user' ? 'Ты' : 'Колонка' }}</span>
           <div class="bubble-text">{{ m.text }}</div>
         </div>
         <div v-if="store.chatFailure" class="chat-error">
@@ -630,7 +669,7 @@ const chatView = {
             <p class="muted">{{ store.chatFailure.uncertain ? 'Команда могла выполниться. Проверь результат перед повтором.' : store.chatFailure.reason }}</p></div>
           <button class="btn tiny" type="button" @click="send(store.chatFailure)">Повторить</button>
         </div>
-        <div v-if="store.askBusy" class="bubble assistant muted" role="status">Жду ответа…</div>
+        <div v-if="store.askBusy" class="bubble assistant muted" role="status">Жду ответа… <span v-if="store.askElapsed" aria-hidden="true">{{ store.askElapsed }} с</span></div>
         <p v-if="!store.messages.length && !store.askBusy" class="hint">Начни с вопроса или возьми пример ниже.</p>
       </div>
       <div v-if="awayFromLatest" class="chat-jump-row">
@@ -644,7 +683,8 @@ const chatView = {
       </details>
       <form class="chat-input" @submit.prevent="send()">
         <input ref="input" v-model="draft" maxlength="1000" placeholder="Напиши…" aria-label="Вопрос или команда" autocomplete="off">
-        <button class="btn primary" type="submit" :disabled="store.askBusy || !draft.trim()">Спросить</button>
+        <button v-if="store.askBusy" class="btn" type="button" @click="cancelAsk()">Не ждать</button>
+        <button v-else class="btn primary" type="submit" :disabled="!draft.trim()">Спросить</button>
       </form>
       <label class="check chat-voice"><input type="checkbox" v-model="store.sayOut" @change="saveSayOut"> Озвучивать ответы</label>
       <p v-if="noVoice" class="hint">Браузер не умеет озвучивать ответы — они будут только текстом.</p>
@@ -2223,6 +2263,7 @@ const diagView = {
   setup() {
     return {
       store,
+      stationLabel,
       async run() {
         store.diagBusy = true;
         const session = store.chatSession;
@@ -2252,6 +2293,18 @@ const diagView = {
         </ul>
         <h3>Проверка от {{ new Date(store.diagAt).toLocaleString('ru-RU') }}</h3>
         <dl class="device-readings">
+          <div><dt>Станция Мини</dt><dd>{{ stationLabel(store.diag.station) }}</dd></div>
+          <div v-if="store.diag.asr">
+            <dt>Распознавание речи</dt>
+            <dd>{{ store.diag.asr.local_ready ? 'GigaAM готова' : 'GigaAM не загружена' }}
+              <span v-if="store.diag.asr.cooldown_s"> · облако на паузе ещё {{ store.diag.asr.cooldown_s }} с</span>
+            </dd>
+          </div>
+          <div v-if="store.diag.asr?.last">
+            <dt>Последняя фраза</dt>
+            <dd>{{ ({google: 'Gemini', gigaam: 'GigaAM', openai: 'OpenAI'})[store.diag.asr.last.backend] || 'Другой движок' }}
+              · {{ store.diag.asr.last.ms }} мс{{ store.diag.asr.last.recognized ? '' : ' · без текста' }}</dd>
+          </div>
           <div><dt>Пылесос</dt><dd>{{ store.diag.vacuum && typeof store.diag.vacuum === 'object'
             ? (store.diag.vacuum.state || 'Нет данных') + (store.diag.vacuum.battery != null ? ' · ' + store.diag.vacuum.battery + '%' : '')
             : (store.diag.vacuum || 'Нет данных') }}</dd></div>
@@ -2261,7 +2314,7 @@ const diagView = {
           <div><dt>Всего соединений с сервером</dt><dd>{{ store.diag.connections ?? 'Нет данных' }}</dd></div>
           <div><dt>Модель</dt><dd>{{ store.diag.llm_fallback ? 'Резервная' : 'Основная' }}</dd></div>
         </dl>
-        <p class="muted">Число соединений общее для всех устройств. Состояние конкретной колонки неизвестно.</p>
+        <p class="muted">Статус показывает соединение колонки с сервером на момент проверки. Микрофон и звук проверяются отдельно.</p>
         <h3>Ошибки за сутки · {{ (store.diag.errors || []).length }}</h3>
         <ul class="list errors">
           <li v-for="(e, i) in (store.diag.errors || [])" :key="i"><small>{{ e }}</small></li>
