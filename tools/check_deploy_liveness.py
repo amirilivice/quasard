@@ -364,45 +364,80 @@ def newest_snapshot_age_hours(now_ts=None):
     return (now - max(stamps)) / 3600.0
 
 
-def bridge_serving(timeout: float = 3.0):
-    """Раздаёт ли живой мост панель (GET http://127.0.0.1:9080/_status -> 200).
+def station_state(data):
+    """Match the actual registered station, not historical or anonymous sockets."""
+    if not isinstance(data, dict):
+        return "invalid"
+    devices, connections = data.get("devices"), data.get("connections")
+    if not isinstance(devices, list) or not isinstance(connections, dict):
+        return "invalid"
+    if any(type(n) is not int or n < 0 for n in connections.values()):
+        return "invalid"
+    known = {d["id"] for d in devices if isinstance(d, dict) and isinstance(d.get("id"), str)
+             and d["id"] and d["id"] != "unknown" and not d["id"].startswith("acc:")}
+    live = {k for k, count in connections.items() if count}
+    if not live:
+        return "offline"
+    if not live <= known:
+        return "unknown"
+    if sum(connections.values()) != 1:
+        return "ambiguous"
+    return "online"
 
-    PID службы может быть жив (STALE/DRIFT зелёные), а ASGI-обработчик лежать —
-    тогда / вернёт не-200/timeout. Это третий класс сбоя, не покрытый mtime/git.
-    Возвращает (serving: bool, detail: str).
-    """
-    url = "http://127.0.0.1:9080/_status"
+
+def bridge_serving(timeout: float = 3.0):
+    """A responding HTTP process does not guarantee a connected station."""
+    req = urllib.request.Request("http://127.0.0.1:9080/_status", method="GET")
     try:
-        req = urllib.request.Request(url, method="GET")
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status == 200, f"HTTP {resp.status}"
+            if resp.status != 200:
+                return False, f"HTTP {resp.status}"
+            state = station_state(json.loads(resp.read(65536)))
+            return state == "online", f"HTTP 200 station={state}"
     except urllib.error.HTTPError as e:
         return False, f"HTTP {e.code}"
     except Exception as e:
         return False, f"ERR {type(e).__name__}"
 
 
-def panel_ask_auth(timeout: float = 3.0):
-    """Не отвечает ли /assistant/ask на встроенный routed-вопрос без сессии.
+def station_route():
+    """Check the local TLS virtual host with its CA and SNI. Never use public DNS."""
+    host = "uniproxy.alice.yandex.net"
+    try:
+        result = subprocess.run(
+            ["curl", "-q", "--silent", "--fail", "--noproxy", "*", "--max-time", "4",
+             "--resolve", f"{host}:443:127.0.0.1", "--cacert", str(ROOT / "certs/ca.crt"),
+             "--write-out", "%{http_code}", f"https://{host}/assistant/"],
+            capture_output=True, timeout=6)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return False, type(exc).__name__
+    if result.returncode:
+        return False, f"curl={result.returncode}"
+    if not result.stdout.endswith(b"200") or b"/assistant/static/panel_app.js?v=" not in result.stdout:
+        return False, "unexpected response"
+    return True, "TLS + panel HTML"
 
-    Панель — это данные аккаунта; /assistant/ask обязан отклонять запрос без
-    валидной сессии (401), а тайный неаутентифицированный ответ = обход auth.
-    Доказано живьём: POST без cookie -> 401. Отправляем формулировку «очередь
-    ЗГПД» (тот самый routed kind==queue) без cookie и требуем НЕ-200 (допустимы
-    401/422/500/refused — «маршрут жив, ответа не отдано без сессии»); 200 =
-    ответ выдали без сессии -> PANEL_ASK_OPEN, rc1. Возвращает (ok, detail).
-    """
+
+def panel_ask_auth(timeout: float = 3.0):
+    """Only the expected unauthenticated response confirms this route works."""
     url = "http://127.0.0.1:9080/assistant/ask"
     body = json.dumps({"text": "что дальше в очереди ЗГПД?"}).encode()
     req = urllib.request.Request(url, data=body,
                                  headers={"Content-Type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status != 200, f"HTTP {resp.status} (200 = ответ без сессии!)"
+            status = resp.status
     except urllib.error.HTTPError as e:
-        return e.code != 200, f"HTTP {e.code}"
+        status = e.code
     except Exception as e:
-        return True, f"не удалось достучаться: {type(e).__name__} (route не живой — отдельный сигнал)"
+        return False, f"не удалось достучаться: {type(e).__name__}"
+    return status == 401, f"HTTP {status}"
+
+
+def bridge_checks():
+    checks = (("STATION_CONNECTION", bridge_serving), ("STATION_ROUTE", station_route),
+              ("PANEL_ASK_AUTH", panel_ask_auth))
+    return [(name, *probe()) for name, probe in checks]
 
 
 def parse_units(text):
@@ -452,7 +487,10 @@ def main():
         rows.append(f"{u:24} {state:8} enter={enter[:16]:16} script={name:30} "
                     f"mtime={mt_s:10} {verdict}")
 
-    bridge_units = [u for u in units if u.startswith("kolonka-bridge.service")]
+    failed_checks = []
+    bridge_units = [u for u in units if u == "kolonka-bridge.service"]
+    if not bridge_units:
+        failed_checks.append("BRIDGE_MISSING")
     if bridge_units:
         u = bridge_units[0]
         state = svc_field(u, "ActiveState")
@@ -470,21 +508,16 @@ def main():
             verdict = "fresh" if all_fresh else "STALE(" + worst + ")"
         rows.append(f"{u:24} {state:8} enter={enter[:16]:16} script=(uvicorn module) "
                     f"mtime=bridge-files {verdict}")
-        # Третий класс: мост PID-жив, но панель не раздаёт / (обработчик упал).
-        serving, detail = bridge_serving()
-        if state == "active" and not serving:
-            rows.append(f"{u:24} {state:8} panel-serving=NO ({detail}) -> restart suggested")
-            stale.append(u)
-        elif state == "active":
-            rows.append(f"{u:24} {state:8} panel-serving=yes status=200")
-        # Четвёртый класс: /assistant/ask отвечает на routed-вопрос без сессии (обход auth).
-        ask_ok, ask_detail = panel_ask_auth()
-        if state == "active" and not ask_ok:
-            rows.append(f"{u:24} {state:8} panel-ask=OPEN ({ask_detail}) -> route/auth check")
-            stale.append(u)
-        elif state == "active":
-            rows.append(f"{u:24} {state:8} panel-ask=auth-ok ({ask_detail})")
+        # Restarting a healthy bridge cannot bring an unplugged speaker back.
+        if state == "active":
+            for label, ok, detail in bridge_checks():
+                rows.append(f"{label}={'ok' if ok else 'FAIL'} ({detail})")
+                if not ok:
+                    failed_checks.append(label)
+        elif not state:
+            failed_checks.append("BRIDGE_STATE_UNKNOWN")
 
+    stale = sorted(set(stale))
     over, pcts, disk_missing = disk_pressures()
     rows.append("disk: " + " ".join(p + "=" + format(pcts.get(p, 0.0), ".1f") + "%" for p in DISK_PATHS) + " (limit " + str(DISK_LIMIT_PCT) + "%)")
     if disk_missing:
@@ -524,7 +557,9 @@ def main():
             for u in dead:
                 r = subprocess.run(["systemctl", "restart", u], capture_output=True, text=True)
                 print(f"  restart {u}: rc={r.returncode} {r.stderr.strip()}")
-    if stale or dead:
+    if failed_checks:
+        print("Проверь связь станции, локальный HTTPS и доступ к панели: " + ", ".join(failed_checks))
+    if stale or dead or failed_checks:
         return 1
     vdiv, vsample = validation_inventory_diverged()
     if vdiv:
@@ -578,7 +613,7 @@ def main():
         for item in drift_sample:
             print(f"  {item}")
         return 1
-    print("\nOK: службы kolonka свежие (mtime <= старта процесса), активные, панель раздаёт / и /assistant/ask под auth, рабочее дерево git чистое.")
+    print("\nOK: службы kolonka свежие (mtime <= старта процесса), активные, станция подключена, локальный HTTPS и авторизация панели проверены, рабочее дерево git чистое.")
     return 0
 
 

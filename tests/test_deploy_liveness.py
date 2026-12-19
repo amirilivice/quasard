@@ -446,7 +446,8 @@ class BridgeServingProbe(unittest.TestCase):
     def _cm(self, status):
         from unittest.mock import MagicMock
         cm = MagicMock()
-        cm.__enter__.return_value = SimpleNamespace(status=status)
+        cm.__enter__.return_value = SimpleNamespace(status=status, read=lambda n: (
+            b'{"devices":[{"id":"mini"}],"connections":{"mini":1}}'))
         cm.__exit__.return_value = False
         return cm
 
@@ -455,7 +456,7 @@ class BridgeServingProbe(unittest.TestCase):
         with patch("urllib.request.urlopen", return_value=self._cm(200)):
             serving, detail = self.mod.bridge_serving()
         self.assertTrue(serving)
-        self.assertEqual(detail, "HTTP 200")
+        self.assertEqual(detail, "HTTP 200 station=online")
 
     def test_bridge_serving_non_200_is_not_serving(self):
         from unittest.mock import patch
@@ -516,14 +517,18 @@ class PanelAskAuthProbe(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIn("401", detail)
 
-    def test_ask_unauth_422_is_refused_no_leak(self):
-        ok, detail = self._post(status=422)
-        self.assertTrue(ok)
+    def test_ask_only_401_confirms_route(self):
+        import urllib.error
+        for code in (204, 302, 403, 404, 422, 500, 503):
+            with self.subTest(code=code):
+                self.assertFalse(self._post(status=code)[0])
+                self.assertFalse(self._post(exc=urllib.error.HTTPError("url", code, "", {}, None))[0])
+        self.assertTrue(self._post(exc=urllib.error.HTTPError("url", 401, "", {}, None))[0])
 
     def test_ask_unreachable_is_no_answer_route_dead_note(self):
         import urllib.error
         ok, detail = self._post(exc=urllib.error.URLError("refused"))
-        self.assertTrue(ok)
+        self.assertFalse(ok)
         self.assertIn("не удалось достучаться", detail)
 
 
@@ -544,3 +549,53 @@ class ServiceIsDownLogic(unittest.TestCase):
     def test_liveness_oneshot_excluded(self):
         self.assertFalse(self.down("inactive", "kolonka-liveness.service"))
         self.assertFalse(self.down("failed", "kolonka-liveness.service"))
+
+class StationHealth(unittest.TestCase):
+    def setUp(self):
+        self.mod = _load()
+
+    def test_station_must_be_registered_and_unambiguous(self):
+        registered = [{"id": "mini"}, {"id": "other"}]
+        for connections, state in (
+            ({}, "offline"), ({"mini": 0}, "offline"), ({"mini": 1, "other": 0}, "online"),
+            ({"mini": True}, "invalid"), ({"mini": "1"}, "invalid"), ({"mini": -1}, "invalid"),
+            ({"unrelated": 1}, "unknown"), ({"unknown": 1}, "unknown"),
+            ({"mini": 2}, "ambiguous"), ({"mini": 1, "other": 1}, "ambiguous"),
+        ):
+            with self.subTest(connections=connections):
+                self.assertEqual(self.mod.station_state({"devices": registered, "connections": connections}), state)
+
+    def test_unusable_status_does_not_pass_for_a_live_speaker(self):
+        from unittest.mock import patch
+        for raw in (b"{}", b"null", b"<html>", b'{"devices":[],"connections":{}}'):
+            with patch("urllib.request.urlopen") as mock:
+                response = mock.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = raw
+                self.assertFalse(self.mod.bridge_serving()[0])
+
+    def test_local_tls_route_has_to_serve_real_panel(self):
+        from unittest.mock import patch
+        asset = b"/assistant/static/panel_app.js?v=3"
+        for code, body, ok in [(0, asset+b"200", True), (60, b"", False),
+                               (0, b"wrong vhost200", False), (0, asset+b"302", False)]:
+            with patch("subprocess.run", return_value=SimpleNamespace(returncode=code, stdout=body)) as run:
+                self.assertIs(self.mod.station_route()[0], ok)
+                args = run.call_args.args[0]
+                self.assertIn("--cacert", args)
+                self.assertIn("uniproxy.alice.yandex.net:443:127.0.0.1", args)
+
+    def test_disconnected_speaker_does_not_restart_the_bridge(self):
+        from unittest.mock import patch
+        mod = self.mod
+        with patch.object(mod, "svc_field", return_value="active"), \
+                patch.object(mod, "bridge_checks", return_value=[("STATION_CONNECTION", False, "offline")]), \
+                patch.object(mod, "db_integrity", return_value=(True, [])), \
+                patch.object(mod, "apk_drift", return_value=""), \
+                patch.object(mod, "unpushed_count", return_value=0), \
+                patch.object(mod, "git_porcelain", return_value=(0, [])), \
+                patch.object(mod, "newest_snapshot_age_hours", return_value=1), \
+                patch("sys.argv", ["check", "--restart"]), patch("builtins.print"), \
+                patch("subprocess.run", return_value=SimpleNamespace(stdout="kolonka-bridge.service loaded active running")) as run:
+            self.assertEqual(mod.main(), 1)
+            self.assertFalse(any("restart" in c.args[0] for c in run.call_args_list))
