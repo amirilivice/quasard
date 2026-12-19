@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import maintenance, media_choices, schedule_followup, shopping, timer_controls, todos
+from . import agenda, maintenance, media_choices, schedule_followup, shopping, timer_controls, todos
 from .assistant_plans import PlanEngine, handle_voice as plans_handle_voice
 from .assistant_store import AssistantStore
 from .assistant_time import duration, interval_from, normal, say_due, say_duration, time_answer, when
@@ -370,15 +370,15 @@ class Assistant:
                 # Эндпоинт жив, но обслуживает другую модель — основная недоступна, идём в резерв.
                 log.warning("LLM-эндпоинт не отдаёт настроенную модель %s (есть: %s)",
                             self.svc.cfg.llm.model, ", ".join(sorted(ids)[:8]))
-                self.svc.dialog._primary_retry_at = time.monotonic() + 30
             else:
-                self.svc.dialog._primary_retry_at = 0
+                return
         except httpx.HTTPError:
-            # Таймаут или сеть — не доказательство недоступности: основная модель остаётся главной,
-            # реальный сбой запроса обработает фолбэк в llm.py.
-            self.svc.dialog._primary_retry_at = 0
+            return
         except ValueError:
-            self.svc.dialog._primary_retry_at = time.monotonic() + 30
+            pass
+        # Список моделей ничего не говорит об успехе генерации. Фоновая
+        # проверка не должна сокращать паузу после ошибки реального запроса.
+        self.svc.dialog._primary_retry_at = max(self.svc.dialog._primary_retry_at, time.monotonic() + 30)
 
     async def dispatch(self, out, interrupt=False):
         from .station_cli import send_text, send
@@ -941,6 +941,11 @@ class Assistant:
                 return Reply("Эту команду уже обработала.")
         # Consume pending choices before any await or early return, including a change of topic.
         shopping_turn = self.store.context(device)
+        agenda_turn = False
+        if shopping_turn.get("topic") == "agenda":
+            agenda_turn = bool(dialog and shopping_turn.get("dialog") == dialog
+                               and self.store.context(device, ttl=TASK_REPLY_TTL))
+            self.store.set_context(device)
         timer_turn = {}
         if shopping_turn.get("pending") == "timer_choice":
             timer_turn = shopping_turn
@@ -1243,6 +1248,14 @@ class Assistant:
             rows = self.store.items(device, "fact")
             return Reply("Я помню: " + "; ".join(r["title"] for r in rows) if rows else "Ты пока не просил сохранить предпочтения.")
 
+        # Сначала вопрос про расписание, затем управление составными заданиями.
+        now = datetime.now(ZoneInfo(self.tz))
+        period = agenda.request(t, now, followup=agenda_turn)
+        if period and not (period.label == "сегодня" and "дела" in t):
+            if dialog:
+                self.store.set_context(device, topic="agenda", dialog=dialog)
+            return Reply(await self._agenda_briefing(device, period, now), listen=True)
+
         # Списки, заметки и явная память никогда не исполняются языковой моделью.
         result = self.personal(device, t, dialog, event, raw=text)
         if result is not None:
@@ -1252,14 +1265,6 @@ class Assistant:
         mem_result = await memory_handle_voice(self, device, t, ctx, dialog=dialog)
         if mem_result is not None:
             return mem_result
-        # Спрос про завтра — сводка по данным устройства; до разбора планов, иначе
-        # «какие планы на завтра» отвечает модулю составных заданий без расписания.
-        # ASR ставит запятые и двоеточия — для совпадения внутренняя пунктуация
-        # заменяется пробелами.
-        t2 = re.sub(r"[,:;—–]", " ", t)
-        if re.search(r"\bзавтра\b", t2) and re.fullmatch(
-                r"(?:а\s+)?(?:какие|что)\b(?:\s+(?:у|меня|тебя|мне|там|за|есть|еще|планы|план|планов|запланировано|напоминания|напоминаний|дело|дела|события|событие|расписание|программа|настроено|на|завтра|вообще|по|плану|список))*\s*", t2):
-            return Reply(await self.tomorrow_briefing(device))
         plan_result = await plans_handle_voice(self, device, t, text, ctx)
         if plan_result is not None:
             return plan_result
@@ -1640,11 +1645,13 @@ class Assistant:
         if named_song(t):
             return None  # The title belongs to music, even when it contains «ветер» or «дождь».
         from .webtools import context_for, is_weather_query, spoken_place, _CURRENCY_RE, _NEWS_RE
-        weather_followup = ctx.get("topic") == "weather" and re.fullmatch(r"(?:а )?(?:завтра|послезавтра|вечером|утром|на выходных|на неделю)", t)
+        weather_followup = ctx.get("topic") == "weather" and re.fullmatch(
+            r"(?:а )?(?:завтра|послезавтра|вечером|утром|на выходных|на неделю|"
+            r"во? (?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье))", t)
         if is_weather_query(t) or _CURRENCY_RE.search(t) or _NEWS_RE.search(t) or weather_followup:
             query = ("погода " + t + " " + ctx.get("place", "")) if weather_followup else text
             data = await context_for(query)
-            if is_weather_query(query):
+            if is_weather_query(query) and not weather_followup:
                 self.store.set_context(device, topic="weather", place=spoken_place(query))
             return Reply(data or "Свежие данные сейчас получить не удалось. Попробуй чуть позже.")
         from .webtools import _HOROSCOPE_RE, zodiac_sign, horoscope_context
@@ -2178,7 +2185,7 @@ class Assistant:
         from .webtools import context_for
         date = match("какая дата", timezone=self.tz).text
         weather = await context_for("погода сегодня в Знамени Октября")
-        jobs = [j for j in self.store.jobs(device, ("reminder", "alarm")) if datetime.fromtimestamp(j["due"], ZoneInfo(self.tz)).date() == datetime.now(ZoneInfo(self.tz)).date()]
+        jobs = [j for j in self.store.jobs(device, ("reminder", "alarm"), statuses=("active",)) if datetime.fromtimestamp(j["due"], ZoneInfo(self.tz)).date() == datetime.now(ZoneInfo(self.tz)).date()]
         todos = self.store.items(device, "todo")
         pieces = [date, weather or "Свежую погоду сейчас получить не удалось."]
         if jobs:
@@ -2196,39 +2203,26 @@ class Assistant:
             pieces.append(await today_events(calendar, self.tz))
         return " ".join(pieces)
 
+    def _agenda(self, device, period, now):
+        jobs = self.store.jobs(device, ("reminder", "alarm", "action"), statuses=("active",))
+        plans = self.store.plans(device, statuses=("planned",))
+        return agenda.project(jobs, plans, now, period, self.tz)
+
     async def tomorrow_briefing(self, device, now=None):
-        """Сводка на завтра: напоминания по порядку и календарь; чтение ничего не меняет."""
-        tz = ZoneInfo(self.tz)
-        now = now or datetime.now(tz)
-        tomorrow = (now + timedelta(days=1)).date()
-        jobs = sorted((j for j in self.store.jobs(device, ("reminder", "alarm"))
-                       if datetime.fromtimestamp(j["due"], tz).date() == tomorrow),
-                      key=lambda j: j["due"])
-        entries = [(j["due"], j["label"]) for j in jobs]
-        for p in self.plans.active_plans(device):
-            due = p.get("due")
-            if due and datetime.fromtimestamp(due, tz).date() == tomorrow:
-                entries.append((due, p["label"]))
-        entries.sort(key=lambda e: e[0])
-        seen, picks = set(), []
-        for due, label in entries:
-            key = (label, due)
-            if key not in seen:
-                seen.add(key)
-                picks.append((due, label))
-        pieces = []
-        if picks:
-            pieces.append("На завтра: " + "; ".join(f"{label}, {say_due(due, self.tz)}"
-                                                   for due, label in picks[:3]))
-        cal_line = None
+        return await self._agenda_briefing(device, agenda.TOMORROW, now or datetime.now(ZoneInfo(self.tz)))
+
+    async def _agenda_briefing(self, device, period, now):
+        days = self._agenda(device, period, now)
+        local = agenda.spoken(days, 3 if period.days == 1 else 8)
+        pieces = [f"На {period.label}: {local}."] if local else []
         calendar = self.store.setting(device, "calendar_ics", "")
         if calendar:
             from .assistant_calendar import today_events
-            cal_line = await today_events(calendar, self.tz, now=now, offset_days=1)
-            pieces.append(cal_line)
-        if not picks and (cal_line is None or cal_line.startswith("В календаре на завтра событий нет.")):
-            pieces.append("На завтра записанных событий и напоминаний нет.")
-        return " ".join(pieces)
+            line = await today_events(calendar, self.tz, now=now, offset_days=period.offset,
+                                      span_days=period.days, label=period.label, spoken=True)
+            if not line.startswith("В календаре на ") or local:
+                pieces.append(line)
+        return " ".join(pieces) or f"На {period.label} записанных событий и напоминаний нет."
 
     async def device_lines(self):
         """Строки о пылесосе и лотке; сбой одного устройства не ломает весь отчёт."""
@@ -2306,12 +2300,9 @@ class Assistant:
                 + " Отдыхай; если захочешь, включу кино или отправлю пылесос убираться.")
 
     async def evening(self, device):
-        tz = ZoneInfo(self.tz)
-        tomorrow = (datetime.now(tz) + timedelta(days=1)).date()
-        jobs = [j for j in self.store.jobs(device, ("reminder", "alarm"))
-                if datetime.fromtimestamp(j["due"], tz).date() == tomorrow]
-        lines = ["Завтра: " + "; ".join(f"{j['label']}, {say_due(j['due'], self.tz)}" for j in jobs[:5])
-                 if jobs else "Завтра записанных напоминаний нет."]
+        days = self._agenda(device, agenda.TOMORROW, datetime.now(ZoneInfo(self.tz)))
+        summary = agenda.spoken(days, 5)
+        lines = ["Завтра: " + summary + "." if summary else "Завтра записанных напоминаний нет."]
         todos = self.store.items(device, "todo")
         if todos:
             lines.append("Незакрытые дела: " + "; ".join(r["title"] for r in todos[:5]))

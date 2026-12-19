@@ -2,7 +2,7 @@
    (планы, память, история, настройки, диагностика, о приложении). */
 const { createApp, reactive, ref, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
-const PANEL_VERSION = "3.42.0";
+const PANEL_VERSION = "3.43.0";
 
 function freshDrafts() {
   // Только в памяти текущей сессии. Переход на другой экран не отправляет форму.
@@ -458,7 +458,13 @@ const homeView = {
       ["calendar", "Календарь", today.value?.calendar, "lilac"],
       ["maintenance", "Обслуживание", today.value?.maintenance, "orange"],
     ].filter(([, , value]) => value));
-    const dayEmpty = computed(() => today.value && !entries.value.length &&
+    const selectedDate = ref("");
+    const week = computed(() => !todayFailed.value && Array.isArray(today.value?.agenda)
+      ? today.value.agenda.filter(day => day?.date && Array.isArray(day.events)) : []);
+    const selectedDay = computed(() => week.value.find(day => day.date === selectedDate.value) ||
+      week.value.find(day => day.events.length) || week.value[0]);
+    const eventKinds = { reminder: "Напоминание", alarm: "Будильник", action: "По расписанию", plan: "Задание" };
+    const dayEmpty = computed(() => today.value && !week.value[0]?.events.length && !entries.value.length &&
       !counts.value.some(([, n]) => Number(n) > 0) && !extras.value.length);
     const freshness = computed(() => {
       const at = todayAt.value ? " · данные на " + stamp(todayAt.value) : "";
@@ -478,7 +484,7 @@ const homeView = {
       store.screen = target;
     }
     return { stationLabel, today, todayAt, todayFailed, todayLoading, loadToday, stamp, otherDay, time, statusLabel, next, others,
-      now, counts, extras, dayEmpty, freshness, resume, goto };
+      now, counts, extras, dayEmpty, freshness, resume, goto, week, selectedDate, selectedDay, eventKinds };
   },
   template: `
     <div class="home-grid">
@@ -536,6 +542,27 @@ const homeView = {
             <span>{{ t.label }}<small>{{ statusLabel(t.status) }}</small></span>
           </li>
         </ul>
+        <details v-if="selectedDay" class="home-week">
+          <summary>Ближайшие 7 дней</summary>
+          <div class="week-days" role="group" aria-label="Дни расписания">
+            <button type="button" v-for="d in week" :key="d.date" :aria-pressed="selectedDay.date === d.date"
+                    :aria-label="d.weekday + ', ' + d.label + ', событий ' + d.events.length"
+                    @click="selectedDate = d.date">
+              <span>{{ d.short }}</span>
+              <strong>{{ d.label.split(' ')[0] }}</strong>
+              <i :class="{ marked: d.events.length }"></i>
+            </button>
+          </div>
+          <div aria-live="polite">
+            <h3>{{ selectedDay.weekday }}, {{ selectedDay.label }}</h3>
+            <ul v-if="selectedDay.events.length" class="home-events">
+              <li v-for="(e, i) in selectedDay.events" :key="i">
+                <strong>{{ e.time }}</strong><span>{{ e.label }}<small>{{ eventKinds[e.kind] }}</small></span>
+              </li>
+            </ul>
+            <p v-else class="home-empty">В расписании колонки на этот день пусто.</p>
+          </div>
+        </details>
         <button class="home-timers" type="button" @click="goto('timers', $event)">Все таймеры <ui-icon name="arrow"/></button>
       </section>
       <section class="home-records card" aria-labelledby="home-records">

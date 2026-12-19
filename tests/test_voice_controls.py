@@ -311,6 +311,42 @@ class SpeechFlowTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(payload["voice_response"]["should_listen"], listen)
                 self.assertIn(original, str(payload))
 
+    async def test_slow_chat_one_notice_same_stream_and_clean_history(self):
+        session = UniproxySession.__new__(UniproxySession)
+        session.cfg = Config()
+        session.session_id = "test"
+        session.device_id = "device"
+        session._last_female = False
+        session._tasks = set()
+        session._next_out_stream = 2
+        session._answer_users = {("ref", "id"): "вопрос"}
+        session._speaker_busy = Mock()
+        session.send_json = AsyncMock()
+        started = asyncio.Event()
+        session._send_audio = AsyncMock(side_effect=lambda *args: started.set())
+        assistant = Mock()
+        assistant.conversational.return_value = True
+        assistant.media_dialogue.references = {}
+        assistant.media_dialogue.pending = {}
+
+        async def answer(*args, **kwargs):
+            await started.wait()
+            yield "Получился ответ."
+
+        tts = SimpleNamespace(synth_pcm=AsyncMock(return_value=(np.ones(480), 48000)))
+        session.svc = SimpleNamespace(tts=tts, assistant=assistant, dialog=SimpleNamespace(stream=answer))
+        enc = SimpleNamespace(add=lambda *args: b"", close=lambda: b"", silence=lambda *args: b"")
+        with patch("alice_server.uniproxy.OggOpusStreamEncoder", return_value=enc) as encoder:
+            with patch("alice_server.uniproxy._CONVERSATION_NOTICE_S", 0.01):
+                await asyncio.wait_for(session._conversation("ref", "id", 1, "вопрос"), 2)
+            encoder.assert_called_once()
+            self.assertEqual([x.args[0] for x in tts.synth_pcm.await_args_list], ["Секунду.", "Получился ответ."])
+            assistant.record.assert_called_once_with("device", "вопрос", "Получился ответ.")
+            self.assertTrue(session.send_json.await_args_list[0].args[0]["directive"]["payload"]["voice_response"]["should_listen"])
+            tts.synth_pcm.reset_mock()
+            await session._conversation("ref", "id", 2, "вопрос")
+            tts.synth_pcm.assert_awaited_once_with("Получился ответ.")
+
     async def test_streamed_question_waits_for_last_sentence_before_listen_decision(self):
         session = UniproxySession.__new__(UniproxySession)
         session.cfg = Config()

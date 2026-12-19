@@ -12,6 +12,7 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -37,11 +38,13 @@ def clean_for_speech(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-async def _prepend(first: str, rest) -> AsyncIterator[str]:
-    """Отдаёт уже полученный первый токен, затем остаток потока."""
-    yield first
-    async for t in rest:
-        yield t
+async def _bounded(source, timeout):
+    """Каждый источник отсчитывает свой срок от начала параллельной загрузки."""
+    try:
+        async with asyncio.timeout(timeout):
+            return await source
+    except Exception:
+        return ""
 
 
 class SentenceSplitter:
@@ -84,7 +87,8 @@ class Dialog:
         self.tz = tz
         self._history: dict[str, list[dict]] = {}
         self._last: dict[str, float] = {}
-        self._client = httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout_s, connect=30))
+        connect = 3.0 if cfg.fallback_base_url else 30.0
+        self._client = httpx.AsyncClient(timeout=httpx.Timeout(cfg.timeout_s, connect=min(connect, cfg.timeout_s)))
         self._extra_ok = True  # сервер принимает доп. поля (reasoning и т.п.)
         self._prompt_mtime: float | None = None
         self._prompt_text = ""
@@ -195,6 +199,33 @@ class Dialog:
                 if delta.get("content"):  # reasoning_content и т.п. пропускаем
                     yield delta["content"]
 
+    async def _phrases(self, messages, fallback) -> AsyncIterator[str]:
+        splitter = SentenceSplitter()
+        state, pending = "start", ""
+        async with aclosing(self._tokens(messages, fallback=fallback)) as tokens:
+            async for tok in tokens:
+                if state != "normal":
+                    pending += tok
+                    head = pending.lstrip()
+                    if state == "start":
+                        if head.startswith("<think>"):
+                            state = "think"
+                        elif head and not "<think>".startswith(head):
+                            state, tok = "normal", pending
+                    if state == "think":
+                        if "</think>" not in pending:
+                            continue
+                        state, tok = "normal", pending.split("</think>", 1)[1]
+                    if state != "normal":
+                        continue
+                    pending = ""
+                for part in splitter.feed(tok):
+                    if phrase := clean_for_speech(part):
+                        yield phrase
+        for part in splitter.flush():
+            if phrase := clean_for_speech(part):
+                yield phrase
+
     async def stream(self, key: str, text: str, speaker: str | None = None) -> AsyncIterator[str]:
         """Отдаёт фразы ответа по мере генерации (уже очищенные для озвучки)."""
         if self.cfg.base_url == "echo":  # отладка без LLM
@@ -202,9 +233,7 @@ class Dialog:
                 yield s
             return
         t0 = time.monotonic()
-        splitter = SentenceSplitter()
         full: list[str] = []
-        state, pending = "start", ""  # вырезаем <think>…</think> в начале ответа на лету
         # Справка и память тянутся параллельно и с бюджетом: медленный источник
         # не задерживает первый токен — ответ уходит без этой части.
         from .webtools import _search_plan, _SEARCH_BUDGET
@@ -213,23 +242,16 @@ class Dialog:
         if searching and not topic:
             yield "Что поискать в интернете?"
             return
-        ctx_task = asyncio.create_task(self._internet_context(text))
-        mem_task = asyncio.create_task(self.assistant.relevant_memories(key, text)) if self.assistant and not searching else None
-        try:
-            extra = await asyncio.wait_for(ctx_task, _SEARCH_BUDGET + 1 if searching else 3.0)
-        except Exception:
-            extra = ""
+        context = _bounded(self._internet_context(text), _SEARCH_BUDGET + 1 if searching else 3.0)
+        if self.assistant and not searching:
+            extra, memory = await asyncio.gather(context, _bounded(self.assistant.relevant_memories(key, text), 2.0))
+        else:
+            extra, memory = await context, ""
         if searching and not extra:
             yield "В интернете не нашла подходящих данных. Попробуй уточнить запрос."
             return
         if extra:
             log.info("Подмешана справка из интернета (%d символов)", len(extra))
-        memory = ""
-        if mem_task:
-            try:
-                memory = await asyncio.wait_for(mem_task, 2.0)
-            except Exception:
-                memory = ""
         if self.assistant and not searching:
             # ответ на уточняющий вопрос (знак зодиака): готовые данные из разговора
             web = self.assistant.store.context(key).get("web_context")
@@ -237,48 +259,34 @@ class Dialog:
                 extra = f"{extra}\n\n{web}" if extra else web
         messages = self._messages(key, text, extra, memory, speaker)
         fallback = bool(self.cfg.fallback_base_url and time.monotonic() < self._primary_retry_at)
-        tokens = self._tokens(messages, fallback=fallback)
-        try:
+        started = time.monotonic()
+        # Один срок до первой пригодной для озвучки фразы. Служебные токены
+        # и незаконченная мысль не должны блокировать переход на резерв.
+        while True:
             timeout = self.cfg.fallback_first_token_timeout if fallback else self.cfg.first_token_timeout
-            first = await asyncio.wait_for(anext(tokens), timeout)
-        except Exception as e:
-            await tokens.aclose()
-            if self.cfg.fallback_base_url and not fallback:
-                log.warning("Основная LLM недоступна (%s), резервная на 60 секунд", type(e).__name__)
-                self._primary_retry_at = time.monotonic() + self.cfg.fallback_window_s
-                tokens = self._tokens(messages, fallback=True)
-                first = await asyncio.wait_for(anext(tokens, None), self.cfg.fallback_first_token_timeout)
-            else:
-                raise
-        if first is None:
-            return
-        async for tok in _prepend(first, tokens):
-            if state != "normal":
-                pending += tok
-                head = pending.lstrip()
-                if state == "start":
-                    if head.startswith("<think>"):
-                        state = "think"
-                    elif head and not "<think>".startswith(head):
-                        state, tok = "normal", pending
-                if state == "think":
-                    if "</think>" not in pending:
-                        continue
-                    state, tok = "normal", pending.split("</think>", 1)[1]
-                if state != "normal":
+            async with aclosing(self._phrases(messages, fallback)) as phrases:
+                try:
+                    first = await asyncio.wait_for(anext(phrases), timeout)
+                except Exception as exc:
+                    if fallback or not self.cfg.fallback_base_url:
+                        if isinstance(exc, StopAsyncIteration):
+                            return
+                        raise
+                    log.warning("Основная LLM недоступна (%s), резервная на %g секунд",
+                                type(exc).__name__, self.cfg.fallback_window_s)
+                    self._primary_retry_at = time.monotonic() + self.cfg.fallback_window_s
+                    fallback = True
                     continue
-            for s in splitter.feed(tok):
-                s = clean_for_speech(s)
-                if s:
-                    if not full:
-                        log.info("LLM первая фраза через %.2fs", time.monotonic() - t0)
-                    full.append(s)
-                    yield s
-        for s in splitter.flush():
-            s = clean_for_speech(s)
-            if s:
-                full.append(s)
-                yield s
+                now = time.monotonic()
+                log.info("LLM первая фраза через %.2fs (контекст %.2fs, генерация %.2fs, резерв %s)",
+                         now - t0, started - t0, now - started, fallback)
+                full.append(first)
+                yield first
+                # После начала речи второй ответ на тот же вопрос не запускаем.
+                async for phrase in phrases:
+                    full.append(phrase)
+                    yield phrase
+                break
         answer = " ".join(full)
         log.info("LLM %.2fs: ответ готов (%d символов)", time.monotonic() - t0, len(answer))
         if answer:

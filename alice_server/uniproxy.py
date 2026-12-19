@@ -42,6 +42,7 @@ from .voice_repairs import media_reply, timer_reply
 from .voice_intent import interpret_voice, media_cancel, unhandled_device_request
 from .phrases import strip_wake_word
 
+_CONVERSATION_NOTICE_S = 3.0
 log = logging.getLogger("uniproxy")
 
 # streamcontrol.action (по прошивке: Close=0, SpotterEnd=2, LazyTTS=3 с полем size)
@@ -1455,11 +1456,12 @@ class UniproxySession:
         await self._speak_sentences(ref, request_id, seq, llm_sentences(), [],
                                     listen_on_question=self.cfg.llm.listen_after_question,
                                     force_listen=conversing,
-                                    wait_for_complete=not conversing)
+                                    wait_for_complete=not conversing,
+                                    notice_after=_CONVERSATION_NOTICE_S if conversing else None)
 
     async def _speak_sentences(self, ref: str, request_id: str, seq: int, sentences, directives: list[dict],
                                listen_on_question: bool, force_listen: bool = False,
-                               wait_for_complete: bool = False) -> None:
+                               wait_for_complete: bool = False, notice_after: float | None = None) -> None:
         """Конвейер: фразы (из LLM) -> TTS -> один непрерывный Ogg/Opus поток к станции.
 
         Vins.VinsResponse уходит, когда готов звук первой фразы; если LLM к этому моменту
@@ -1488,7 +1490,21 @@ class UniproxySession:
         enc = None
         sid = 0
         try:
-            while (s := await queue.get()) is not None:
+            while True:
+                # Только в свободном диалоге. Подсказка звучит в том же потоке,
+                # но не входит в историю ответа и не отменяет генерацию.
+                notice = False
+                if notice_after is not None:
+                    try:
+                        s = await asyncio.wait_for(queue.get(), notice_after)
+                    except TimeoutError:
+                        notice = True
+                        s = "Секунду."
+                    notice_after = None
+                else:
+                    s = await queue.get()
+                if s is None:
+                    break
                 if not s.strip(" .,!?—"):
                     continue
                 try:
@@ -1496,17 +1512,17 @@ class UniproxySession:
                 except Exception:
                     log.exception("Ошибка TTS")
                     continue
-                if not pcm.size:
+                if not pcm.size or (notice and not queue.empty()):
                     continue
                 if enc is None:
                     if wait_for_complete:
                         await llm_done.wait()
-                    else:
+                    elif not notice:
                         try:
                             await asyncio.wait_for(llm_done.wait(), self.cfg.llm.hold_response_ms / 1000)
                         except asyncio.TimeoutError:
                             pass
-                    text = " ".join(collected)
+                    text = s if notice else " ".join(collected)
                     assistant = getattr(self.svc, "assistant", None)
                     is_dialog_answer = bool(getattr(self, "_answer_users", {}).get((ref, request_id)))
                     in_conversation = bool(assistant and is_dialog_answer and assistant.conversational(self.device_id))

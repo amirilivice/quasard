@@ -8,17 +8,19 @@ import json
 import logging
 import re
 import smtplib
+from datetime import datetime
 from email.message import EmailMessage
 import secrets
 import time
 from pathlib import Path
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
-from . import assistant_calendar, command_plan, intents, maintenance, phrases, voice_intent, webtools
+from . import agenda, assistant_calendar, command_plan, intents, maintenance, phrases, voice_intent, webtools
 from .scenario_parse import parse as parse_scenario
 
 _URL_RE = re.compile(r"https?://\S+")
@@ -129,9 +131,11 @@ def _today_local(assistant, device):
     timeline = sorted(({"kind": j["kind"], "label": j["label"], "due": j["due"], "status": j["status"]}
                        for j in jobs), key=lambda t: t["due"])[:6]
     steps = 0
-    for plan in assistant.store.plans(device, statuses=("planned", "running")):
+    plans = assistant.store.plans(device, statuses=("planned", "running"))
+    for plan in plans:
         steps += sum(1 for s in assistant.store.steps(plan["id"]) if s["status"] in ("pending", "waiting"))
-    return {"timeline": timeline, "station": _station_status(assistant, device),
+    week = agenda.project(jobs, plans, datetime.now(ZoneInfo(assistant.tz)), agenda.WEEK, assistant.tz)
+    return {"timeline": timeline, "agenda": week, "station": _station_status(assistant, device),
             "todos": len(assistant.store.items(device, "todo")),
             "shopping": len(assistant.store.items(device, "shopping")),
             "steps": steps}

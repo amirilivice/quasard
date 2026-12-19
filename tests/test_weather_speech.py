@@ -104,6 +104,17 @@ class WeatherSpeechTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(asked, [], "домашняя локация не должна ехать в геокодинг")
         self.assertNotEqual(params.get("latitude"), 55.796)
 
+    async def test_dates_are_not_sent_to_geocoder(self):
+        for phrase in ("в пятницу", "во вторник", "на выходных", "в среду", "на неделю"):
+            query = "погода " + phrase
+            self.assertEqual(spoken_place(query), "")
+            self.assertEqual(spoken_place(query + " в Туле"), "в туле")
+            with patch.object(webtools, "forecast_indices", return_value=[1]):
+                out, asked, params = await self._run_weather(query)
+            self.assertEqual(asked, [])
+            self.assertIn("Знамя Октября", out)
+            self.assertEqual(params.get("latitude"), 55.47574)
+
     async def test_home_marker_wins_over_named_city(self):
         out, asked, _ = await self._run_weather("у нас в Казани дождь")
         self.assertIn("Знамя Октября", out)

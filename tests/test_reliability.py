@@ -86,6 +86,15 @@ class ProbeModelTests(unittest.IsolatedAsyncioTestCase):
             raise_for_status=lambda: None,
             json=lambda: {"data": [{"id": i} for i in ids]})))
 
+    async def test_probe_never_shortens_cooldown_after_generation_error(self):
+        retry_at = time.monotonic() + 60
+        self.svc.dialog._primary_retry_at = retry_at
+        for client in (self._client(ids=["qwen4-35b-a3b"]), self._client(ids=["other"]),
+                       self._client(exc=httpx.ConnectError("offline")), self._client(exc=ValueError())):
+            self.svc.dialog._client = client
+            await self.a.probe_model()
+            self.assertEqual(self.svc.dialog._primary_retry_at, retry_at)
+
     async def test_matching_model_keeps_primary(self):
         self.svc.dialog._client = self._client(ids=["qwen4-35b-a3b"])
         await self.a.probe_model()

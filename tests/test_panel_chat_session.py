@@ -23,6 +23,7 @@ class PanelChatSession(unittest.TestCase):
         page.set_default_timeout(4000)
         self.station = "online"
         self.today_ok = True
+        self.agenda = []
         self.requests = []
         root = Path(__file__).resolve().parents[1] / "alice_server"
 
@@ -33,7 +34,7 @@ class PanelChatSession(unittest.TestCase):
             elif path.startswith("static/"):
                 route.fulfill(path=root / path)
             elif path == "today":
-                route.fulfill(status=200 if self.today_ok else 503, json={"timeline": [], "station": self.station})
+                route.fulfill(status=200 if self.today_ok else 503, json={"timeline": [], "station": self.station, "agenda": self.agenda})
             elif path == "ask":
                 self.requests.append(route.request.post_data_json["text"])
                 route.fulfill(json={"answer": "Свежий ответ"})
@@ -56,6 +57,28 @@ class PanelChatSession(unittest.TestCase):
         self.today_ok = False
         self.tab("Обновить сводку")
         page.locator(".station-status", has_text="Связь не проверена").wait_for()
+
+    def test_week_navigation_refresh_and_error(self):
+        page = self.page
+        self.agenda = [{"weekday": "суббота", "short": "сб", "date": f"2026-12-{day}",
+                        "label": f"{day} декабря", "events": []} for day in range(12, 19)]
+        event = {"time": "09:30", "label": "Врач", "kind": "reminder"}
+        self.agenda[1]["events"].append(event)
+        self.tab("Обновить сводку")
+        page.locator(".home-week summary").click()
+        week = page.locator(".home-week")
+        week.get_by_text("Врач").wait_for()
+        self.assertEqual(week.locator("button").count(), 7)
+        week.locator("button").nth(2).click()
+        week.get_by_text("В расписании колонки на этот день пусто.").wait_for()
+        self.agenda[2]["events"] = [dict(event, label="Купить корм")]
+        self.tab("Обновить сводку")
+        week.get_by_text("Купить корм").wait_for()
+        self.assertNotIn("Врач", week.inner_text())
+        self.assertTrue(page.evaluate("document.documentElement.scrollWidth <= innerWidth"))
+        self.today_ok = False
+        self.tab("Обновить сводку")
+        week.wait_for(state="detached")
 
     def test_cancel_after_navigation_and_ignore_late_result(self):
         self.tab("Чат")

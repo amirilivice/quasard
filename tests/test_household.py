@@ -89,6 +89,18 @@ class HouseholdTests(unittest.IsolatedAsyncioTestCase):
         await self.say("Заверши дело зонт")
         self.assertEqual((await self.get(self.tablet, "today"))["todos"], 0)
 
+    async def test_household_week_projects_repeats_and_updates_after_cancel(self):
+        jid = self.store.add_job("speaker", "reminder", "Корм", time.time() + 1800, {"days": list(range(7))})
+        self.store.add_job("unrelated", "reminder", "Чужое", time.time() + 1800)
+        data = (await self.get(self.tablet, "today"))["agenda"]
+        self.assertEqual(len(data), 7)
+        self.assertTrue(all([e["label"] for e in day["events"]] == ["Корм"] for day in data[1:]))
+        self.assertNotIn("Чужое", str(data))
+        self.assertIn("Корм", await self.say("Какие планы на послезавтра?"))
+        self.assertIn("Корм", await self.say("А на выходных?"))
+        await self.post(self.phone, "job", action="cancel", id=jid)
+        self.assertFalse(any(d["events"] for d in (await self.get(self.tablet, "today"))["agenda"]))
+
     async def test_alarm_delivery_target(self):
         await self.post(self.phone, "job", kind="reminder", label="тест", due=time.time()+1800)
         self.assertEqual([j["label"] for j in self.store.jobs("speaker")], ["тест"])

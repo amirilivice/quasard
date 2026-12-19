@@ -61,9 +61,20 @@ def _in_city(name: str) -> str:
     return _PREP.get(name, f"в городе {name}")
 
 
+_FORECAST_WEEKDAYS = (r"понедельник", r"вторник", r"сред[ау]", r"четверг", r"пятниц[ау]", r"суббот[ау]", r"воскресенье")
+_FORECAST_WHEN = re.compile(
+    r"\b(?:(?:в|во|на)\s+)?(?:" + "|".join(_FORECAST_WEEKDAYS) + r"|выходны[ех]|неделю)\b"
+)
+
+
+def _location_text(text):
+    # «В пятницу» задаёт дату. В «в пятницу в Туле» нужен только второй предлог.
+    return " ".join(_FORECAST_WHEN.sub(" ", text.lower()).split())
+
+
 def _city_candidates(text: str) -> list[str]:
     """Города-кандидаты: сначала известные, потом слово после «в»/«во»/«на» в любых падежах."""
-    low = text.lower()
+    low = _location_text(text)
     cands: list[str] = []
     for pat, canon in _CANON_CITIES:
         if re.search(pat, low):
@@ -86,7 +97,7 @@ def _city_candidates(text: str) -> list[str]:
 
 def spoken_place(text: str) -> str:
     """Город фразы для прогрессии диалога: каноническое имя или слово после «в/во»."""
-    low = text.lower()
+    low = _location_text(text)
     if _HOME_MARKER.search(low):
         return ""
     for pat, canon in _CANON_CITIES:
@@ -205,8 +216,8 @@ def forecast_indices(text, today):
         return [saturday, saturday + 1]
     if "недел" in text:
         return list(range(7))
-    for day, patterns in enumerate((r"понедельник", r"вторник", r"сред[ау]", r"четверг", r"пятниц[ау]", r"суббот[ау]", r"воскресенье")):
-        if re.search(patterns, text):
+    for day, patterns in enumerate(_FORECAST_WEEKDAYS):
+        if re.search(rf"\b{patterns}\b", text):
             return [(day - today.weekday()) % 7]
     date = re.search(r"\b(\d{1,2})[./](\d{1,2})\b", text)
     if not date:
@@ -290,8 +301,9 @@ async def _weather(text: str) -> str | None:
         low = text.lower()
         async with httpx.AsyncClient(timeout=8) as c:
             # город без предлога («погода Казань», «погода Тула») — тоже явное указание, а не дом
-            bare = _bare_city_words(low) if not _HOME_MARKER.search(low) else []
-            named = bool(re.search(r"\b(?:в|во) [а-яёa-z]", low)) or any(
+            location = _location_text(low)
+            bare = _bare_city_words(location) if not _HOME_MARKER.search(low) else []
+            named = bool(re.search(r"\b(?:в|во) [а-яёa-z]", location)) or any(
                 re.search(pat, low) for pat, _ in _CANON_CITIES)
             home = not (named or bare) or bool(_HOME_MARKER.search(low))
             honest = ""

@@ -297,6 +297,17 @@ button{color:inherit}
 .home-events strong{font-size:1.32rem;letter-spacing:-.03em}
 .home-events span{font-size:1rem}
 .home-grid .home-empty{color:var(--text-dim);margin-block:auto}
+.home-week{border-top:1px solid var(--border-soft);min-width:0}
+.home-week summary{cursor:pointer;font-weight:600;line-height:1.35;padding:15px 0 5px}
+.home-week h3{font-size:1rem;margin:14px 0 8px}
+.home-week h3::first-letter{text-transform:uppercase}
+.week-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin-top:8px}
+.week-days button{display:grid;justify-items:center;gap:3px;padding:7px 0;border:none;border-radius:12px;background:var(--surface-2);color:var(--ink);font-size:.875rem}
+.week-days strong{font-size:1rem;font-variant-numeric:tabular-nums}
+.week-days button[aria-pressed=true]{color:var(--surface-2);background:var(--ink)}
+.week-days i{width:5px;height:5px;border-radius:50%}
+.week-days i.marked{background:currentColor}
+.home-week .home-events span{min-width:0;overflow-wrap:anywhere}
 .home-timers,.home-records button{border:0;background:none;text-align:left;padding:0;width:100%;font-weight:600}
 .home-timers{justify-content:space-between;min-height:48px;color:var(--ink);border-top:1px solid var(--border-soft);padding-top:10px;margin-top:auto}
 .home-timers:hover,.home-records button:hover{color:var(--ink);text-decoration:underline}
@@ -760,6 +771,6 @@ h2 .icon{color:var(--ink);width:1em;height:1em;vertical-align:-.1em;margin-right
 <body>
 <div id="app"></div>
 <script src="/assistant/static/vue.global.prod.js?v=3.15.0"></script>
-<script src="/assistant/static/panel_app.js?v=3.42.0"></script>
+<script src="/assistant/static/panel_app.js?v=3.43.0"></script>
 </body>
 </html>

@@ -42,7 +42,7 @@ model = "qwen/qwen3.8-27b"
 # Локально через Ollama: base_url = "http://127.0.0.1:11434/v1", model = "qwen3:8b"
 temperature = 0.6
 max_tokens = 400
-# Таймаут первого токена основной и резервной модели (защита от ложных фолбэков)
+# Время ожидания первой фразы для озвучки от основной и резервной модели в секундах
 first_token_timeout = 45.0
 fallback_base_url = "http://127.0.0.1:19137/v1"
 fallback_model = "qwen4-kolonka"
