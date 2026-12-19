@@ -838,6 +838,9 @@ class Emby:
 
     async def _execute(self, command: Command, device: str, *, on_wait=None) -> str:
         try:
+            from .torrmon import shared
+            if answer := await shared(command.action, getattr(self, 'account', None)):
+                return answer
             if command.action in ("play", "episode", "season"):
                 result = (await self.play(command) if on_wait is None
                           else await self.play(command, on_wait=on_wait))
