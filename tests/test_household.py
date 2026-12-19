@@ -70,6 +70,28 @@ class HouseholdTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Готово", await self.say("Заверши дело полить цветы"))
         self.assertEqual([i["title"] for i in (await self.get(self.tablet))["items"]], ["позвонить врачу"])
 
+    async def test_greetings_skip_command_planner_in_chat_and_voice(self):
+        from alice_server import command_plan
+        self.a.svc.cfg.llm.semantic_commands = True
+        self.a.svc.cfg.llm.plan_model = "test"
+        self.assertTrue(command_plan.available(self.a, "speaker"))
+        self.assertTrue(command_plan.available(self.a, "acc:admin"))
+
+        async def answer(*args, **kwargs):
+            yield "Рада слышать."
+
+        with patch.object(self.a.svc.dialog, "stream", answer), patch.object(
+                command_plan, "propose", AsyncMock(return_value=None)) as plan:
+            for phrase in ("Привет, как дела?", "Как у тебя дела сегодня?", "Как прошёл твой день?",
+                           "Есть время поговорить?", "Добрый день!"):
+                self.assertEqual(command_plan.domains(phrase), set())
+                self.assertIn("Рада слышать", await self.say(phrase))
+                self.assertIn("Рада слышать", (await self.post(self.phone, "ask", text=phrase))["answer"])
+            plan.assert_not_awaited()
+        for phrase, target in (("Как дела дома?", "home"), ("Добрый день, покажи мои дела", "todo"),
+                               ("Какие у меня дела сегодня?", "todo"), ("Сколько сейчас времени?", "clock")):
+            self.assertIn(target, command_plan.domains(phrase))
+
     async def test_natural_questions(self):
         await self.say("Добавь дело проверить почту")
         for phrase in ("Какие у меня дела?", "Что у меня в списке дел?", "Назови мои дела", "Покажи дела",
