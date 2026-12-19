@@ -202,7 +202,31 @@ class AsrGoogleTests(unittest.TestCase):
         payload = {"candidates": [{"content": {"parts": [{"text": " привет "}]}}]}
         with patch("httpx.post", return_value=_FakeResponse(payload)) as post:
             rec.transcribe_sync(np.zeros(ASR_RATE // 4, dtype=np.float32))
-        self.assertEqual(post.call_args.kwargs["timeout"], 7.5)
+        timeout = post.call_args.kwargs["timeout"]
+        self.assertEqual(timeout.read, 7.5)
+        self.assertEqual(timeout.connect, 2.0)
+        self.assertEqual(rec.diagnostics()["last"]["backend"], "google")
+        self.assertNotIn("привет", str(rec.diagnostics()))
+
+    def test_shorter_cloud_timeout_caps_connect_time_and_reports_fallback(self):
+        rec = self._rec()
+        rec.cfg.cloud_timeout_s = 0.8
+        rec._transcribe_local = lambda pcm: "локально"
+        with patch("httpx.post", side_effect=httpx.ConnectTimeout("timeout")) as post:
+            self.assertEqual(rec.transcribe_sync(np.zeros(ASR_RATE)), "локально")
+        self.assertEqual(post.call_args.kwargs["timeout"].connect, 0.8)
+        status = rec.diagnostics()
+        self.assertEqual(status["last"]["backend"], "gigaam")
+        self.assertGreater(status["cooldown_s"], 0)
+        self.assertTrue(status["last"]["recognized"])
+        self.assertNotIn("локально", str(status))
+
+    def test_preload_is_opt_in_for_cloud(self):
+        rec = self._rec()
+        rec.cfg.preload_local = True
+        with patch("alice_server.asr._get_silero"), patch.object(rec, "_ensure_gigaam") as warm:
+            rec.load()
+        warm.assert_called_once()
 
     def _429(self):
         response = httpx.Response(429, request=httpx.Request("POST", "https://example.test"))

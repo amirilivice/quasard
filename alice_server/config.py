@@ -51,6 +51,8 @@ class AsrCfg:
     # потолок на облачную транскрипцию: медленный, но успешный вызов не должен висеть
     # минуту — по истечении уходит локальный резерв
     cloud_timeout_s: float = 10.0
+    cloud_connect_timeout_s: float = 2.0
+    preload_local: bool = False
 
 
 @dataclass

@@ -232,6 +232,8 @@ class Recognizer:
     def __init__(self, cfg: AsrCfg, state_dir: str | None = None) -> None:
         self.cfg = cfg
         self._model = None
+        self._local_ready = False
+        self.last_decode = None
         self._model_load_lock = threading.Lock()
         self._lock = threading.Lock()
         self._cloud_down_until = 0.0
@@ -272,8 +274,8 @@ class Recognizer:
 
     def load(self) -> None:
         _get_silero()
-        if self.cfg.engine in ("openai", "google"):
-            return  # облачный движок; GigaAM грузится лениво только при резерве
+        if self.cfg.engine in ("openai", "google") and not self.cfg.preload_local:
+            return
         self._ensure_gigaam()
 
     def _ensure_gigaam(self) -> None:
@@ -287,7 +289,12 @@ class Recognizer:
             device = self.cfg.device if self.cfg.device != "auto" else ("cuda" if torch.cuda.is_available() else "cpu")
             log.info("Загрузка GigaAM '%s' (device=%s)...", name, device)
             self._model = gigaam.load_model(name, device=device)
-            self._transcribe_gigaam(np.zeros(ASR_RATE, dtype=np.float32))  # прогрев CUDA
+            try:
+                self._transcribe_gigaam(np.zeros(ASR_RATE, dtype=np.float32))
+            except Exception:
+                self._model = None
+                raise
+            self._local_ready = True
             log.info("GigaAM загружен")
 
     def _transcribe_gigaam(self, pcm: np.ndarray) -> str:
@@ -325,7 +332,8 @@ class Recognizer:
         ]}]}
         url = self.cfg.base_url.rstrip("/") + f"/models/{self.cfg.model}:generateContent"
         r = httpx.post(url, headers={"x-goog-api-key": self.cfg.api_key}, json=body,
-                       timeout=self.cfg.cloud_timeout_s)
+                       timeout=httpx.Timeout(self.cfg.cloud_timeout_s,
+                                             connect=min(self.cfg.cloud_timeout_s, self.cfg.cloud_connect_timeout_s)))
         r.raise_for_status()
         text = "".join(p.get("text", "") for c in r.json().get("candidates", [])
                        for p in c.get("content", {}).get("parts", []))
@@ -366,7 +374,19 @@ class Recognizer:
             pcm = np.interp(np.arange(0, pcm.size, speed), np.arange(pcm.size), pcm).astype(np.float32)
         return _usable_transcript(self._transcribe_local(self._normalize(pcm)), self.cfg.language)
 
+    def diagnostics(self) -> dict:
+        return {"local_ready": self._local_ready, "last": self.last_decode,
+                "cooldown_s": max(0, int(self._cloud_down_until - time.monotonic()))}
+
     def transcribe_sync(self, pcm: np.ndarray) -> str:
+        start = time.monotonic()
+
+        def result(backend, text):
+            # Do not keep audio, text or device identifiers in diagnostics.
+            self.last_decode = {"backend": backend, "ms": round((time.monotonic() - start) * 1000),
+                                "recognized": bool(text)}
+            return text
+
         if pcm.size < ASR_RATE // 5:
             return ""
         pcm = self._normalize(pcm)
@@ -381,13 +401,18 @@ class Recognizer:
                 self._cloud_slow = 0
                 self._cloud_down_until = 0.0
                 if text := _usable_transcript(text, self.cfg.language):
-                    return text
+                    return result(engine, text)
                 log.info("Облачное ASR: непригодная транскрипция, пробую GigaAM на этой записи")
         elif engine == "openai":
             if text := _usable_transcript(self._transcribe_openai(pcm), self.cfg.language):
-                return text
+                return result(engine, text)
             log.info("Внешнее ASR: непригодная транскрипция, пробую GigaAM на этой записи")
-        return _usable_transcript(self._transcribe_local(pcm), self.cfg.language)
+        try:
+            local = _usable_transcript(self._transcribe_local(pcm), self.cfg.language)
+        except Exception:
+            result("gigaam", "")
+            raise
+        return result("gigaam", local)
 
     def _note_cloud_failure(self, exc: Exception) -> None:
         # Облако выключается на время, а не ретраится внутри фразы: 429 на бесплатном тарифе
