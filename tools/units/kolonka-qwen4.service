@@ -26,7 +26,10 @@ RestrictAddressFamilies=AF_UNIX AF_INET AF_NETLINK
 IPAddressDeny=any
 IPAddressAllow=127.0.0.1/32
 CapabilityBoundingSet=
-Nice=5
+Nice=0
+# Share CPU with user.slice as well as system.slice during voice requests.
+Slice=-.slice
+CPUWeight=200
 LimitMEMLOCK=14G
 MemoryMax=16G
 MemorySwapMax=0

@@ -82,6 +82,7 @@ class LlmCfg:
     fallback_api_key: str = ""
     # Прогрев постоянных инструкций и кэш локальной резервной модели.
     preload_fallback: bool = False
+    local_race_ms: int = 0  # Задержка до параллельного запуска локального резерва. 0 — ждать основную.
     # Локальная модель типизированных планов подбора Emby (Ollama на том же сервере).
     # Ответ строго проверяется по закрытому списку действий — см. emby_plan.py.
     plan_base_url: str = "http://127.0.0.1:11434/v1"
@@ -112,6 +113,7 @@ class TtsCfg:
     base_url: str = "http://127.0.0.1:8880/v1"
     api_key: str = "none"
     openai_model: str = "tts-1"
+    preload_local: bool = False  # Только локальный HTTP-синтез, без воспроизведения
     # engine=gemini: модель Gemini TTS (нативный API, base_url — v1beta Google)
     gemini_model: str = "gemini-3.8-flash-tts"
     # если основной сервер синтеза недоступен (например, выключен ПК) — пробуем этот

@@ -49,6 +49,8 @@ fallback_model = "qwen4-kolonka"
 fallback_first_token_timeout = 25.0
 # Включать только для локального сервера с кэшем запросов.
 preload_fallback = false
+# При preload_fallback и локальном резерве можно запустить его параллельно через заданное число мс.
+local_race_ms = 0
 history_turns = 8
 history_ttl_s = 300        # через 5 минут тишины диалог начинается заново
 listen_after_question = true
@@ -67,6 +69,7 @@ system_prompt_file = "system_prompt.txt"
 [tts]
 engine = "openai"          # openai (локальный Silero-сервис kolonka-tts) | f5 (клон голоса) | edge | gemini
 base_url = "http://127.0.0.1:8778/v1"
+preload_local = false      # тихий прогрев локального синтеза после простоя
 voice = "kseniya"          # динамик Silero: aidar, baya, kseniya, eugene, xenia
 # f5 (опция): f5_url = "http://127.0.0.1:8777/v1", f5_voice_id = "ref_voice_1" — метка эталона для кэша
 # edge (опция): voice = "ru-RU-SvetlanaNeural", rate = "+0%"

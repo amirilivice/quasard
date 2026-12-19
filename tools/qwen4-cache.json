@@ -3,6 +3,7 @@
     "--conversation-cache-mib", "768",
     "--conversation-cache-slots", "3",
     "--conversation-cache-min-tokens", "480",
-    "--conversation-cache-min-free-mib", "2048"
+    "--conversation-cache-min-free-mib", "2048",
+    "--batch", "3", "--batch-mtp"
   ]
 }

@@ -518,9 +518,19 @@ class AssistantStore:
                                 [(device, "user", user, time.time()), (device, "assistant", answer, time.time())])
             self.db.execute("DELETE FROM history WHERE device=? AND id NOT IN (SELECT id FROM history WHERE device=? ORDER BY id DESC LIMIT ?)", (device, device, keep))
 
-    def history(self, device, ttl=3600):
-        return [{"role": r["role"], "content": r["content"]} for r in self.db.execute(
-            "SELECT * FROM history WHERE device=? AND created>? ORDER BY id", (device, time.time() - ttl))]
+    def history(self, device, ttl=3600, *, local_tz=None):
+        rows = self.db.execute("SELECT * FROM history WHERE device=? AND created>? ORDER BY id",
+                               (device, time.time() - ttl))
+        result = []
+        for row in rows:
+            text = row["content"]
+            # Для кэша движка старый вопрос должен иметь тот же формат, что новый.
+            # Метки времени не пишем в текст истории и не показываем на панели.
+            if local_tz and row["role"] == "user":
+                stamp = datetime.fromtimestamp(row["created"], ZoneInfo(local_tz))
+                text = f"[{stamp:%H:%M}] {text}"
+            result.append({"role": row["role"], "content": text})
+        return result
 
     def forget_history(self, device):
         with self.db:

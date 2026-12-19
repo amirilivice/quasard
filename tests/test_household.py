@@ -70,6 +70,15 @@ class HouseholdTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Готово", await self.say("Заверши дело полить цветы"))
         self.assertEqual([i["title"] for i in (await self.get(self.tablet))["items"]], ["позвонить врачу"])
 
+    async def test_local_history_reuses_question_format_without_editing_saved_text(self):
+        with patch("alice_server.assistant_store.time.time", return_value=1704067200):
+            self.store.remember_turn("speaker", "Первая планета?", "Меркурий.")
+            history = self.store.history("speaker", local_tz="Europe/Moscow")
+            self.assertEqual(history[0]["content"], "[03:00] Первая планета?")
+            self.assertEqual(history[1]["content"], "Меркурий.")
+            self.assertEqual(self.store.history("speaker")[0]["content"], "Первая планета?")
+            self.assertFalse(self.store.history("acc:other", local_tz="Europe/Moscow"))
+
     async def test_greetings_skip_command_planner_in_chat_and_voice(self):
         from alice_server import command_plan
         self.a.svc.cfg.llm.semantic_commands = True
@@ -83,7 +92,8 @@ class HouseholdTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.a.svc.dialog, "stream", answer), patch.object(
                 command_plan, "propose", AsyncMock(return_value=None)) as plan:
             for phrase in ("Привет, как дела?", "Как у тебя дела сегодня?", "Как прошёл твой день?",
-                           "Есть время поговорить?", "Добрый день!"):
+                           "Есть время поговорить?", "Добрый день!", "Какого цвета небо в ясный день?",
+                           "Чем отличается звук от шума?", "Кто изобрёл телевизор?"):
                 self.assertEqual(command_plan.domains(phrase), set())
                 self.assertIn("Рада слышать", await self.say(phrase))
                 self.assertIn("Рада слышать", (await self.post(self.phone, "ask", text=phrase))["answer"])

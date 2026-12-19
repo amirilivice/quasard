@@ -122,7 +122,12 @@ def domains(text: str) -> set[str]:
     if not 3 <= len(text) <= 220 or re.search(r'[«»"“”{}<>\n;]', text):
         return set()
     phrase = normal(text)
-    if _SMALL_TALK.fullmatch(phrase):
+    # «день», «время», «звук», «волна» встречаются и в общих вопросах.
+    if _SMALL_TALK.fullmatch(phrase) or re.match(
+        r"(?:(?:а |скажи |расскажи )?(?:чем отлича\w+|в чем разница|какого цвета|"
+        r"из чего (?:состо\w+|сделан\w*)|как (?:работа\w+|устроен\w*|образу\w+)|"
+        r"кто (?:изобрел|открыл|написал|придумал)))\b", phrase
+    ):
         return set()
     if _BLOCK.search(phrase) or re.match(r"(?:как (?:можно |мне )?\w+ть|расскажи про|что такое)\b", phrase):
         return set()

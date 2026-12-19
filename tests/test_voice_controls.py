@@ -347,6 +347,33 @@ class SpeechFlowTests(unittest.IsolatedAsyncioTestCase):
             await session._conversation("ref", "id", 2, "вопрос")
             tts.synth_pcm.assert_awaited_once_with("Получился ответ.")
 
+    async def test_forced_listening_sends_audio_while_model_still_generates(self):
+        session = UniproxySession.__new__(UniproxySession)
+        session.cfg = Config()
+        session.cfg.llm.hold_response_ms = 30000
+        session.session_id = "test"
+        session._tasks = set()
+        session._next_out_stream = 2
+        session._speaker_busy = Mock()
+        session.send_json = AsyncMock()
+        sent = asyncio.Event()
+        session._send_audio = AsyncMock(side_effect=lambda *args: sent.set())
+        session.svc = SimpleNamespace(tts=SimpleNamespace(synth_pcm=AsyncMock(return_value=(np.ones(480), 48000))))
+        encoder = SimpleNamespace(add=lambda *args: b"ogg", close=lambda: b"end", silence=lambda *args: b"")
+
+        async def answer():
+            yield "Рим."
+            await sent.wait()
+            yield "Столица Италии."
+
+        with patch("alice_server.uniproxy.OggOpusStreamEncoder", return_value=encoder):
+            await asyncio.wait_for(session._speak_sentences("ref", "id", 1, answer(), [],
+                                   listen_on_question=True, force_listen=True), 2)
+        session._forget_reference()
+        self.assertEqual(session.svc.tts.synth_pcm.await_count, 2)
+        payload = session.send_json.await_args_list[0].args[0]["directive"]["payload"]
+        self.assertTrue(payload["voice_response"]["should_listen"])
+
     async def test_streamed_question_waits_for_last_sentence_before_listen_decision(self):
         session = UniproxySession.__new__(UniproxySession)
         session.cfg = Config()

@@ -349,11 +349,14 @@ class Assistant:
         if now - self.last_poll >= 30:
             self.last_poll = now
             self.background_task("device-poll", self.poll_devices(now))
-        if now - self.last_model_probe >= 30 and self.svc.cfg.llm.fallback_base_url:
+        if now - self.last_model_probe >= 30:
             self.last_model_probe = now
-            self.background_task("model-probe", self.probe_model())
-            if self.svc.cfg.llm.preload_fallback:
-                self.background_task("local-model-warmup", self.svc.dialog.warm_local())
+            if self.svc.cfg.llm.fallback_base_url:
+                self.background_task("model-probe", self.probe_model())
+                if self.svc.cfg.llm.preload_fallback:
+                    self.background_task("local-model-warmup", self.svc.dialog.warm_local())
+            if self.svc.cfg.tts.preload_local:
+                self.background_task("local-voice-warmup", self.svc.tts.warm_local())
         await asyncio.sleep(0)
 
     def _music_playing(self, device) -> bool:

@@ -17,6 +17,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import numpy as np
 
@@ -57,10 +58,25 @@ class Synthesizer:
         self._lock = threading.Lock()
         self._client = None
         self._cache_writes = 0
+        self._warm_after = 0.0
 
     # ------------------------------------------------------------ API
     def load(self) -> None:
         """Движки сетевые (f5/edge/openai), грузить при старте нечего."""
+
+    async def warm_local(self) -> None:
+        """После простоя загружаем голос без проигрывания, кэша фраз и облачного резерва."""
+        if not self.cfg.preload_local or self.cfg.engine != "openai" or time.monotonic() < self._warm_after:
+            return
+        url = urlsplit(self.cfg.base_url)
+        if (url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1")
+                or url.username is not None or url.query or url.fragment):
+            return
+        try:
+            async with asyncio.timeout(8):
+                await self._openai("Да.", self.cfg.base_url)
+        except Exception as exc:
+            log.warning("Прогрев локального голоса отложен (%s)", type(exc).__name__)
 
     async def synth_pcm(self, text: str) -> tuple[np.ndarray, int]:
         text = _prepare(text)
@@ -133,6 +149,7 @@ class Synthesizer:
             import httpx
 
             self._client = httpx.AsyncClient(timeout=60)
+        self._warm_after = time.monotonic() + 120
         r = await self._client.post(
             base_url.rstrip("/") + "/audio/speech",
             headers={"Authorization": f"Bearer {self.cfg.api_key}"},

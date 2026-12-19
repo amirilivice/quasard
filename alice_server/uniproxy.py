@@ -1466,7 +1466,7 @@ class UniproxySession:
 
         Vins.VinsResponse уходит, когда готов звук первой фразы; если LLM к этому моменту
         ещё пишет, ждём её не дольше hold_response_ms, чтобы в ответе был полный текст
-        и правильный should_listen."""
+        и правильный should_listen. В беседе решение слушать уже принято."""
         queue: asyncio.Queue = asyncio.Queue()
         collected: list[str] = []
         llm_done = asyncio.Event()
@@ -1517,7 +1517,7 @@ class UniproxySession:
                 if enc is None:
                     if wait_for_complete:
                         await llm_done.wait()
-                    elif not notice:
+                    elif not notice and not force_listen:
                         try:
                             await asyncio.wait_for(llm_done.wait(), self.cfg.llm.hold_response_ms / 1000)
                         except asyncio.TimeoutError:
