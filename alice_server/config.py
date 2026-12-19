@@ -30,13 +30,12 @@ class ServerCfg:
 
 @dataclass
 class AsrCfg:
-    engine: str = "gigaam"  # gigaam | openai | google
+    engine: str = "gigaam"  # gigaam | openai
     # gigaam: v3_e2e_rnnt (лучшее качество, с пунктуацией) / v3_e2e_ctc (быстрее) / v3_rnnt (без пунктуации)
     model: str = "v3_e2e_rnnt"
     device: str = "auto"  # auto | cpu | cuda
     language: str = "ru"
     # для engine=openai (любой OpenAI-совместимый /audio/transcriptions)
-    # для engine=google: base_url — v1beta Google, model — модель транскрипции Gemini
     base_url: str = "http://127.0.0.1:8000/v1"
     api_key: str = "none"
     # модель GigaAM для локального резерва, когда основной движок облачный
@@ -52,7 +51,7 @@ class AsrCfg:
     # минуту — по истечении уходит локальный резерв
     cloud_timeout_s: float = 10.0
     cloud_connect_timeout_s: float = 2.0
-    quick_questions: bool = False  # Параллельное распознавание коротких вопросов
+    quick_questions: bool = False  # Быстрое локальное распознавание коротких вопросов
     preview_questions: bool = False  # Локальная подготовка вопроса во время паузы
     preload_local: bool = False
 
@@ -105,8 +104,8 @@ class LlmCfg:
 
 @dataclass
 class TtsCfg:
-    engine: str = "f5"  # f5 | edge | openai | gemini
-    voice: str = "ru-RU-SvetlanaNeural"  # edge: ru-RU-SvetlanaNeural / …; gemini: голос Gemini (Puck, Charon, …)
+    engine: str = "f5"  # f5 | edge | openai
+    voice: str = "ru-RU-SvetlanaNeural"  # edge: ru-RU-SvetlanaNeural / …
     rate: str = "+0%"  # edge
     # engine=f5: адрес сервиса tools/f5_server.py; voice_id — метка эталона для кэша (сменил эталон — смени метку)
     f5_url: str = "http://127.0.0.1:8777/v1"
@@ -116,11 +115,8 @@ class TtsCfg:
     api_key: str = "none"
     openai_model: str = "tts-1"
     preload_local: bool = False  # Только локальный HTTP-синтез, без воспроизведения
-    # engine=gemini: модель Gemini TTS (нативный API, base_url — v1beta Google)
-    gemini_model: str = "gemini-3.8-flash-tts"
     # если основной сервер синтеза недоступен (например, выключен ПК) — пробуем этот
     fallback_base_url: str = ""
-    fallback_engine: str = ""
     cache: bool = True
 
 

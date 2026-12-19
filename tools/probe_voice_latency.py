@@ -57,14 +57,14 @@ async def probe(tmp, stream=False):
     cfg = load_config()
     cfg.server.data_dir = tmp
     cfg.memory.enabled = cfg.tts.cache = False
-    cfg.tts.fallback_base_url = cfg.tts.fallback_engine = ""
+    cfg.tts.fallback_base_url = ""
     if cfg.data_path.resolve() != Path(tmp).resolve():
         raise RuntimeError("The test database must be isolated")
     url = urlsplit(cfg.tts.base_url)
     if (cfg.tts.engine != "openai" or url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1")
             or url.username is not None or url.query or url.fragment):
         raise RuntimeError("Local voice required")
-    if stream and (cfg.asr.engine != "google" or not cfg.asr.preload_local or not cfg.asr.quick_questions):
+    if stream and (cfg.asr.engine != "gigaam" or not cfg.asr.preload_local or not cfg.asr.quick_questions):
         raise RuntimeError("Streaming probe requires preloaded GigaAM and quick_questions")
     dialog = Dialog(cfg.llm)
     if not dialog._local_cache() or cfg.llm.local_race_ms <= 0 or cfg.llm.base_url == "echo":
@@ -163,8 +163,7 @@ async def probe(tmp, stream=False):
     try:
         if stream:
             svc.recognizer = Recognizer(cfg.asr)
-            svc.recognizer._cloud_down_until = time.monotonic() + 86400
-            svc.recognizer._transcribe_google = Mock(side_effect=RuntimeError("Cloud disabled for probe"))
+            svc.recognizer._transcribe_openai = Mock(side_effect=RuntimeError("Cloud disabled for probe"))
             await asyncio.to_thread(svc.recognizer.load)
             await svc.assistant._warm_voice()
         await asyncio.gather(dialog.warm_local(), tts.warm_local())
@@ -175,7 +174,7 @@ async def probe(tmp, stream=False):
         times = [t for t, _ in results]
         ok = sum(valid and t <= 2 for t, valid in results)
         if stream:
-            svc.recognizer._transcribe_google.assert_not_called()
+            svc.recognizer._transcribe_openai.assert_not_called()
             print(f"median_incl_pause={statistics.median(with_pause):.3f}s  max_incl_pause={max(with_pause):.3f}s")
         print(f"median={statistics.median(times):.3f}s  max={max(times):.3f}s  concurrent_within_2s={ok}/{len(times)}")
         return int(ok != len(times))

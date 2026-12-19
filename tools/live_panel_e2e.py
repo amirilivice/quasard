@@ -156,10 +156,10 @@ def run_checks(username, password):
             t0 = time.time()
             text_local = rec.local_variant(pcm)
             dt = time.time() - t0
-            check("live asr local reserve", "привет" in (text_local or "").lower(),
+            check("live GigaAM speech recognition", "привет" in (text_local or "").lower(),
                   "dt=" + format(dt, ".1f") + "s")
         except Exception as e:
-            check("live asr local reserve", False, type(e).__name__)
+            check("live GigaAM speech recognition", False, type(e).__name__)
         try:
             from alice_server.asr import EndpointDetector
 

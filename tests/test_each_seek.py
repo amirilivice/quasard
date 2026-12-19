@@ -132,7 +132,7 @@ class EachTimer(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.fx.jobs(), before)
 
     async def test_dative_correction_is_bounded(self):
-        rec = Recognizer(AsrCfg(engine="google"))
+        rec = Recognizer(AsrCfg(engine="openai"))
         rec._transcribe_local = Mock(side_effect=AssertionError)
         pcm = np.zeros(48000, np.float32)
 

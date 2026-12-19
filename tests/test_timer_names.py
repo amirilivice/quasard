@@ -180,8 +180,7 @@ class TimerNames(unittest.IsolatedAsyncioTestCase):
 
 class LocalRetry(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
-        self.rec = Recognizer(AsrCfg(engine="google"))
-        self.rec._transcribe_google = Mock(side_effect=AssertionError)
+        self.rec = Recognizer(AsrCfg(engine="openai"))
         self.rec._transcribe_openai = Mock(side_effect=AssertionError)
         self.rec._transcribe_local = Mock()
         self.store = Mock()
@@ -190,7 +189,6 @@ class LocalRetry(unittest.IsolatedAsyncioTestCase):
         self.pcm = np.full(32000, .0003, np.float32)
 
     async def asyncTearDown(self):
-        self.rec._transcribe_google.assert_not_called()
         self.rec._transcribe_openai.assert_not_called()
 
     async def hear(self, phrase):

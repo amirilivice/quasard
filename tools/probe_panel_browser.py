@@ -85,11 +85,13 @@ def browse(username, password, mobile, shot_path):
             sample = {"backend": "gigaam", "recognized": True, "prepared": True,
                       "ms": 0, "reply_ms": 1250, "quiet_ms": 992}
             page.route("**/assistant/diag", lambda route: route.fulfill(
-                json={"services": {}, "station": "online", "asr": {"local_ready": True, "last": sample}}), times=1)
+                json={"services": {}, "station": "online", "asr": {"local_ready": True, "last": sample},
+                      "local_llm": {"last_answer": {"source": "DeepSeek Flash", "ms": 831}}}), times=1)
             page.locator(".station-card").click()
             page.get_by_role("button", name="Проверить состояние", exact=True).click()
             page.get_by_text("около 2242 мс", exact=False).wait_for(timeout=5000)
             readings = page.locator(".device-readings").inner_text()
+            check("actual model and first phrase timing shown", "DeepSeek Flash" in readings and "831 мс" in readings)
             check("voice timing includes end pause separately", "1250 мс" in readings and "начато в паузе" in readings)
             if mobile:
                 overflow = page.evaluate("() => document.documentElement.scrollWidth - window.innerWidth")

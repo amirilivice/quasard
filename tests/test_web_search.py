@@ -1,4 +1,4 @@
-"""Поиск в интернете: план запроса, выдача, гороскоп и Google News."""
+"""Поиск в интернете: план запроса, выдача, гороскоп и новостная лента."""
 import json
 import tempfile
 import unittest
@@ -15,7 +15,7 @@ class SearchPlanTests(unittest.TestCase):
     def test_explicit_internet_search(self):
         self.assertEqual(_search_plan("поищи в интернете кто такой Цезарь"), (True, "кто такой Цезарь"))
 
-    def test_bare_google_verb(self):
+    def test_bare_colloquial_verb(self):
         self.assertEqual(_search_plan("погугли курс биткоина"), (True, "курс биткоина"))
 
     def test_topic_before_trigger(self):
@@ -51,7 +51,7 @@ class ParseTests(unittest.TestCase):
 
 
 class ContextTests(unittest.IsolatedAsyncioTestCase):
-    async def test_google_verb_goes_to_search(self):
+    async def test_colloquial_verb_goes_to_search(self):
         with patch.object(webtools, "_web_search", AsyncMock(return_value="результаты")) as mock:
             ctx = await webtools.context_for("погугли курс биткоина")
         self.assertEqual(ctx, "результаты")
@@ -66,7 +66,7 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_prefers_ddg(self):
         with patch.object(webtools, "_mwmbl_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_ddg_search", AsyncMock(return_value=[("A", "a.com", "сниппет")])), \
-                patch.object(webtools, "_gnews_search", AsyncMock(return_value=None)), \
+                patch.object(webtools, "_news_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_wiki_search", AsyncMock(return_value=[])):
             out = await webtools._web_search("запрос")
         self.assertIn("DuckDuckGo", out)
@@ -75,7 +75,7 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_combines_news_and_wiki(self):
         with patch.object(webtools, "_mwmbl_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_ddg_search", AsyncMock(return_value=None)), \
-                patch.object(webtools, "_gnews_search", AsyncMock(return_value="Новости по запросу")), \
+                patch.object(webtools, "_news_search", AsyncMock(return_value="Новости по запросу")), \
                 patch.object(webtools, "_wiki_search", AsyncMock(return_value=[{"title": "Ванга", "text": "ясновидящая"}])):
             out = await webtools._web_search("кто такой Ванга")
         self.assertIn("Новости по запросу", out)
@@ -84,7 +84,7 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_falls_back_to_wiki(self):
         with patch.object(webtools, "_mwmbl_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_ddg_search", AsyncMock(return_value=None)), \
-                patch.object(webtools, "_gnews_search", AsyncMock(return_value=None)), \
+                patch.object(webtools, "_news_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_wiki_search", AsyncMock(return_value=[{"title": "Ванга", "text": "ясновидящая"}])):
             out = await webtools._web_search("кто такой Ванга")
         self.assertIn("Википедии", out)
@@ -93,7 +93,7 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
     async def test_nothing_gives_none(self):
         with patch.object(webtools, "_mwmbl_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_ddg_search", AsyncMock(return_value=None)), \
-                patch.object(webtools, "_gnews_search", AsyncMock(return_value=None)), \
+                patch.object(webtools, "_news_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_wiki_search", AsyncMock(return_value=[])):
             self.assertIsNone(await webtools._web_search("абракадабра"))
 
@@ -122,37 +122,26 @@ class MwmblTests(unittest.IsolatedAsyncioTestCase):
     async def test_included_in_web_search(self):
         with patch.object(webtools, "_mwmbl_search", AsyncMock(return_value=[("A", "a.com", "сниппет")])), \
                 patch.object(webtools, "_ddg_search", AsyncMock(return_value=None)), \
-                patch.object(webtools, "_gnews_search", AsyncMock(return_value=None)), \
+                patch.object(webtools, "_news_search", AsyncMock(return_value=None)), \
                 patch.object(webtools, "_wiki_search", AsyncMock(return_value=[])):
             out = await webtools._web_search("запрос")
         self.assertIn("mwmbl", out)
         self.assertIn("A — a.com: сниппет", out)
 
 
-class GNewsTests(unittest.IsolatedAsyncioTestCase):
-    async def test_parses_items(self):
-        xml = ('<rss><channel><item><title>Новость дня - Источник</title>'
-               '<pubDate>Wed, 09 Dec 2026 10:00:00 GMT</pubDate>'
-               '<source url="https://x">Источник</source></item></channel></rss>')
-
-        class FakeClient:
-            def __init__(self, *a, **k):
-                pass
-
-            async def __aenter__(self):
-                return self
-
-            async def __aexit__(self, *a):
-                return False
-
-            async def get(self, url, params=None):
-                return SimpleNamespace(status_code=200, text=xml, raise_for_status=lambda: None)
-
-        with patch.object(webtools.httpx, "AsyncClient", FakeClient):
-            out = await webtools._gnews_search("новости")
-        self.assertIn("Google News", out)
-        self.assertIn("Новость дня", out)
-        self.assertIn("Источник", out)
+class FeedSearchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_only_matching_news_is_included(self):
+        xml = ("<rss><channel><item><title>Старт ракеты</title></item>"
+               "<item><title>Обзор книг</title></item></channel></rss>")
+        with patch.object(webtools, "_cached_fetch", AsyncMock(return_value=xml)) as fetch:
+            self.assertIsNone(await webtools._news_search("модель телефона"))
+            fetch.assert_not_awaited()
+            out = await webtools._news_search("новости про ракеты")
+            self.assertIn("Lenta.ru", out)
+            self.assertIn("Старт ракеты", out)
+            self.assertNotIn("Обзор книг", out)
+            self.assertNotIn("ракеты", repr(fetch.await_args))
+            self.assertIsNone(await webtools._news_search("новости про хоккей"))
 
 
 class HoroscopeTests(unittest.IsolatedAsyncioTestCase):

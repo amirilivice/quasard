@@ -1,5 +1,5 @@
-"""Облачные движки: Gemini TTS и Gemini ASR с откатом на локальные резервы."""
-import base64
+"""Локальные речевые модели и опциональный совместимый HTTP-сервер."""
+import asyncio
 import io
 import tempfile
 import time
@@ -44,143 +44,87 @@ class _FakeResponse:
         return {}
 
 
-class _FakeClient:
-    def __init__(self, response):
-        self._response = response
-        self.calls = []
+class LocalSpeechTests(unittest.IsolatedAsyncioTestCase):
+    def voice(self, **kw):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Synthesizer(TtsCfg(engine="openai", base_url="http://127.0.0.1:8778/v1", cache=False, **kw),
+                           Path(tmp.name))
 
-    async def post(self, url, **kw):
-        self.calls.append((url, kw))
-        return self._response
-
-
-class _SeqClient:
-    """Отдаёт ответы по очереди; последний повторяется."""
-
-    def __init__(self, responses):
-        self.responses = list(responses)
-        self.calls = 0
-
-    async def post(self, url, **kw):
-        self.calls += 1
-        if len(self.responses) > 1:
-            return self.responses.pop(0)
-        return self.responses[0]
-
-
-class TtsGeminiTests(unittest.IsolatedAsyncioTestCase):
-    def _cfg(self, **over):
-        cfg = TtsCfg(engine="gemini", base_url="https://example.test/v1beta", api_key="k",
-                     gemini_model="m-tts", voice="Puck", fallback_base_url="http://local/v1", cache=False)
-        for k, v in over.items():
-            setattr(cfg, k, v)
-        return cfg
-
-    async def test_synth_parses_inline_audio(self):
-        wav = _wav_bytes()
-        payload = {"candidates": [{"content": {"parts": [
-            {"text": "игнор"},
-            {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav).decode()},
-        }]}}]}
-        syn = Synthesizer(self._cfg(), Path(tempfile.mkdtemp()))
-        syn._client = _FakeClient(_FakeResponse(payload))
-        pcm, rate = await syn.synth_pcm("привет")
+    async def test_silero_pcm(self):
+        syn = self.voice()
+        syn._client = AsyncMock()
+        syn._client.post.return_value = httpx.Response(200, content=_wav_bytes(),
+                                                       request=httpx.Request("POST", syn.cfg.base_url))
+        pcm, rate = await syn.synth_pcm("Привет")
         self.assertEqual(rate, 48000)
-        self.assertGreater(pcm.size, 100)
-        url, kw = syn._client.calls[0]
-        self.assertIn("/models/m-tts:generateContent", url)
-        self.assertEqual(kw["headers"]["x-goog-api-key"], "k")
-
-    async def test_falls_back_to_local_openai(self):
-        syn = Synthesizer(self._cfg(), Path(tempfile.mkdtemp()))
-
-        async def boom(text):
-            raise RuntimeError("cloud down")
-
-        called = {}
-
-        async def fake_openai(text, base):
-            called["base"] = base
-            return np.zeros(100, dtype=np.float32), 48000
-
-        syn._gemini = boom
-        syn._openai = fake_openai
-        pcm, rate = await syn.synth_pcm("привет")
-        self.assertEqual(called["base"], "http://local/v1")
-        self.assertEqual(rate, 48000)
-
-    async def test_429_retries_then_succeeds(self):
-        wav = _wav_bytes()
-        ok = _FakeResponse({"candidates": [{"content": {"parts": [
-            {"inlineData": {"mimeType": "audio/wav", "data": base64.b64encode(wav).decode()}}]}}]})
-        syn = Synthesizer(self._cfg(), Path(tempfile.mkdtemp()))
-        syn._client = _SeqClient([_FakeResponse(None, status_code=429), ok])
-        with patch("asyncio.sleep", new=AsyncMock()):
-            pcm, rate = await syn.synth_pcm("привет")
         self.assertGreater(pcm.size, 0)
-        self.assertEqual(rate, 48000)
-        self.assertEqual(syn._client.calls, 2)
+        self.assertEqual(syn._client.post.await_args.args[0], syn.cfg.base_url + "/audio/speech")
 
-    async def test_429_twice_falls_back_to_local(self):
-        r429 = _FakeResponse(None, status_code=429)
-        syn = Synthesizer(self._cfg(), Path(tempfile.mkdtemp()))
-        syn._client = _SeqClient([r429])
-        called = {}
+    async def test_no_external_tts_when_local_down(self):
+        syn = self.voice()
+        syn._openai = AsyncMock(side_effect=ConnectionError)
+        with self.assertRaises(ConnectionError):
+            await syn.synth_pcm("Привет")
+        syn._openai.assert_awaited_once()
+        self.assertEqual(syn._openai.await_args.args[1], syn.cfg.base_url)
 
-        async def fake_openai(text, base):
-            called["base"] = base
-            return np.zeros(10, dtype=np.float32), 48000
+    async def test_explicit_second_speech_server(self):
+        syn = self.voice(fallback_base_url="http://127.0.0.1:8999/v1")
+        syn._openai = AsyncMock(side_effect=[ConnectionError(), (np.ones(48000), 48000)])
+        pcm, rate = await syn.synth_pcm("Привет")
+        self.assertEqual(pcm.size, rate)
+        self.assertEqual([x.args[1] for x in syn._openai.await_args_list],
+                         [syn.cfg.base_url, syn.cfg.fallback_base_url])
 
-        syn._openai = fake_openai
-        with patch("asyncio.sleep", new=AsyncMock()):
-            await syn.synth_pcm("привет")
-        self.assertEqual(called["base"], "http://local/v1")
-        self.assertEqual(syn._client.calls, 2)
+    async def test_local_preview_never_calls_remote_decoder(self):
+        rec = Recognizer(AsrCfg(engine="gigaam", quick_questions=True, preview_questions=True))
+        rec._local_ready = True
+        pcm = np.ones(24000, dtype=np.float32)
+        with patch.object(rec, "_transcribe_local", return_value="Сколько времени?") as local, \
+                patch.object(rec, "_transcribe_openai", side_effect=AssertionError) as remote:
+            self.assertTrue(rec.can_prepare())
+            task = asyncio.create_task(rec.prepare_question(pcm))
+            self.assertEqual(await rec.transcribe(pcm, prepared=task), "Сколько времени?")
+            self.assertTrue(rec.last_decode["prepared"])
+            local.assert_called_once()
+            remote.assert_not_called()
 
-    async def test_openai_failure_falls_back_to_gemini(self):
-        syn = Synthesizer(self._cfg(engine="openai", fallback_engine="gemini",
-                                    fallback_base_url="", cache=False), Path(tempfile.mkdtemp()))
+    async def test_local_command_only_taken_from_full_recording(self):
+        rec = Recognizer(AsrCfg(engine="gigaam", quick_questions=True, preview_questions=True))
+        rec._local_ready = True
+        pcm = np.ones(24000, dtype=np.float32)
+        with patch.object(rec, "_transcribe_local", side_effect=["Включи телевизор", "Выключи телевизор"]) as local, \
+                patch.object(rec, "_transcribe_openai", side_effect=AssertionError) as remote:
+            task = asyncio.create_task(rec.prepare_question(pcm[:18000]))
+            self.assertEqual(await rec.transcribe(pcm, prepared=task), "Выключи телевизор")
+            self.assertEqual(local.call_args.args[0].size, pcm.size)
+            self.assertNotIn("prepared", rec.last_decode)
+            remote.assert_not_called()
 
-        async def boom(text, base):
-            raise RuntimeError("local down")
-
-        async def fake_gemini(text, base_url=None, voice=None):
-            fake_gemini.calls.append((text, base_url, voice))
-            return "gemini-pcm", 48000
-
-        fake_gemini.calls = []
-        syn._openai = boom
-        syn._gemini = fake_gemini
-        pcm, rate = await syn.synth_pcm("привет")
-        self.assertEqual((pcm, rate), ("gemini-pcm", 48000))
-        self.assertEqual(fake_gemini.calls[0][1],
-                         "https://generativelanguage.googleapis.com/v1beta")
-        self.assertEqual(fake_gemini.calls[0][2], "Puck")
-
-    async def test_raises_without_fallback(self):
-        syn = Synthesizer(self._cfg(fallback_base_url=""), Path(tempfile.mkdtemp()))
-
-        async def boom(text):
-            raise RuntimeError("cloud down")
-
-        syn._gemini = boom
-        with self.assertRaises(RuntimeError):
-            await syn.synth_pcm("привет")
+    async def test_local_mode_ignores_external_backoff_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "asr_cloud.json").write_text('{"until":9999999999}')
+            rec = Recognizer(AsrCfg(engine="gigaam"), state_dir=tmp)
+            self.assertEqual(rec.diagnostics()["cooldown_s"], 0)
 
 
-class AsrGoogleTests(unittest.TestCase):
+class AsrCompatibleTests(unittest.TestCase):
     def _rec(self):
-        cfg = AsrCfg(engine="google", model="gemini-3.5-transcribe", local_model="v3_e2e_rnnt",
-                     base_url="https://example.test/v1beta", api_key="k")
+        cfg = AsrCfg(engine="openai", model="local-whisper", local_model="v3_e2e_rnnt",
+                     base_url="https://example.test/v1", api_key="k")
         return Recognizer(cfg)
 
-    def test_google_transcription_used(self):
+    def test_multipart_transcription_used(self):
         rec = self._rec()
-        payload = {"candidates": [{"content": {"parts": [{"text": " привет, братан "}]}}]}
+        payload = {"text": " привет, братан "}
         with patch("httpx.post", return_value=_FakeResponse(payload)) as post:
             out = rec.transcribe_sync(np.zeros(ASR_RATE // 4, dtype=np.float32))
         self.assertEqual(out, "привет, братан")
-        self.assertIn(":generateContent", post.call_args[0][0])
+        self.assertEqual(post.call_args[0][0], "https://example.test/v1/audio/transcriptions")
+        self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer k")
+        self.assertEqual(post.call_args.kwargs["data"]["model"], "local-whisper")
+        self.assertTrue(post.call_args.kwargs["files"]["file"][1].startswith(b"RIFF"))
 
     def test_falls_back_to_gigaam_on_failure(self):
         rec = self._rec()
@@ -199,13 +143,13 @@ class AsrGoogleTests(unittest.TestCase):
         rec = self._rec()
         self.assertEqual(rec.cfg.cloud_timeout_s, 10.0)
         rec.cfg.cloud_timeout_s = 7.5
-        payload = {"candidates": [{"content": {"parts": [{"text": " привет "}]}}]}
+        payload = {"text": " привет "}
         with patch("httpx.post", return_value=_FakeResponse(payload)) as post:
             rec.transcribe_sync(np.zeros(ASR_RATE // 4, dtype=np.float32))
         timeout = post.call_args.kwargs["timeout"]
         self.assertEqual(timeout.read, 7.5)
         self.assertEqual(timeout.connect, 2.0)
-        self.assertEqual(rec.diagnostics()["last"]["backend"], "google")
+        self.assertEqual(rec.diagnostics()["last"]["backend"], "openai")
         self.assertNotIn("привет", str(rec.diagnostics()))
 
     def test_shorter_cloud_timeout_caps_connect_time_and_reports_fallback(self):
@@ -263,7 +207,7 @@ class AsrGoogleTests(unittest.TestCase):
     def test_success_resets_cooldown(self):
         rec = self._rec()
         rec._cloud_down_until = 1.0  # монотонное время давно больше — кулдаун не активен
-        payload = {"candidates": [{"content": {"parts": [{"text": " привет "}]}}]}
+        payload = {"text": " привет "}
         with patch("httpx.post", return_value=_FakeResponse(payload)):
             self.assertEqual(rec.transcribe_sync(np.zeros(ASR_RATE // 4, dtype=np.float32)), "привет")
         self.assertEqual(rec._cloud_down_until, 0.0)

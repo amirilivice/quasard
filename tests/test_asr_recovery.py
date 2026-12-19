@@ -15,7 +15,7 @@ import tests.test_voice_intent as voice
 
 class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        self.rec = Recognizer(AsrCfg(engine="google", quick_questions=True))
+        self.rec = Recognizer(AsrCfg(engine="openai", quick_questions=True))
         self.rec._local_ready = True
         self.pcm = np.ones(32000, dtype=np.float32) * 0.1
         self.release = threading.Event()
@@ -33,7 +33,7 @@ class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
 
         self.text = "Кто написал роман «Война и мир»?"
         self.rec._transcribe_local = Mock(side_effect=local)
-        self.rec._transcribe_google = Mock(side_effect=slow_cloud)
+        self.rec._transcribe_openai = Mock(side_effect=slow_cloud)
 
     async def asyncTearDown(self):
         self.release.set()
@@ -46,9 +46,9 @@ class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
         await asyncio.to_thread(self.online_done.wait, 1)
         self.assertEqual(self.rec.diagnostics()["last"]["backend"], "gigaam")
         self.rec._transcribe_local.assert_called_once()
-        self.rec._transcribe_google.assert_called_once()
+        self.rec._transcribe_openai.assert_called_once()
         np.testing.assert_array_equal(self.rec._transcribe_local.call_args.args[0],
-                                      self.rec._transcribe_google.call_args.args[0])
+                                      self.rec._transcribe_openai.call_args.args[0])
 
     async def test_local_command_never_overrides_cloud(self):
         self.text = "Убери кухню"
@@ -58,7 +58,7 @@ class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(pending.done())
         self.release.set()
         self.assertEqual(await pending, "Облачный ответ")
-        self.assertEqual(self.rec.last_decode["backend"], "google")
+        self.assertEqual(self.rec.last_decode["backend"], "openai")
 
     def test_only_plain_information_questions_are_eligible(self):
         from alice_server.asr import _quick_question
@@ -71,12 +71,12 @@ class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_cloud_failure_reuses_same_local_decode_and_cooldown(self):
         self.text = "Останови пылесос"
-        self.rec._transcribe_google.side_effect = TimeoutError
+        self.rec._transcribe_openai.side_effect = TimeoutError
         self.assertEqual(await self.rec.transcribe(self.pcm), self.text)
         self.assertGreater(self.rec.diagnostics()["cooldown_s"], 0)
         self.rec._transcribe_local.assert_called_once()
         self.assertEqual(await self.rec.transcribe(self.pcm), self.text)
-        self.rec._transcribe_google.assert_called_once()
+        self.rec._transcribe_openai.assert_called_once()
         self.assertEqual(self.rec._transcribe_local.call_count, 2)
 
     async def test_local_failure_keeps_cloud_and_cold_decoder_is_not_started(self):
@@ -98,7 +98,7 @@ class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
         svc = SimpleNamespace(recognizer=self.rec, cfg=SimpleNamespace(asr=self.rec.cfg),
                               tts=SimpleNamespace(warm_local=AsyncMock(return_value=(self.pcm, 48000))))
         await Assistant._warm_voice(SimpleNamespace(svc=svc))
-        self.rec._transcribe_google.assert_not_called()
+        self.rec._transcribe_openai.assert_not_called()
         self.rec._transcribe_local.assert_called_once()
         self.assertEqual(self.rec._transcribe_local.call_args.args[0].size, self.pcm[::3].size)
         self.assertIsNone(self.rec.last_decode)
@@ -106,8 +106,8 @@ class ParallelQuestionTests(unittest.IsolatedAsyncioTestCase):
 
 class CloudTranscriptTests(unittest.TestCase):
     def recognizer(self, cloud, local="Включи Форсаж"):
-        rec = Recognizer(AsrCfg(engine="google", language="ru-RU"))
-        rec._transcribe_google = Mock(return_value=cloud)
+        rec = Recognizer(AsrCfg(engine="openai", language="ru-RU"))
+        rec._transcribe_openai = Mock(return_value=cloud)
         rec._transcribe_local = Mock(return_value=local)
         return rec
 
@@ -116,7 +116,7 @@ class CloudTranscriptTests(unittest.TestCase):
             with self.subTest(invalid=invalid):
                 rec = self.recognizer(invalid)
                 self.assertEqual(rec.transcribe_sync(np.zeros(16000)), "Включи Форсаж")
-                rec._transcribe_google.assert_called_once()
+                rec._transcribe_openai.assert_called_once()
                 rec._transcribe_local.assert_called_once()
                 self.assertEqual(rec._cloud_down_until, 0)
 

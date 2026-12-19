@@ -6,10 +6,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 from contextlib import aclosing
@@ -23,6 +25,9 @@ import httpx
 from .config import ROOT, LlmCfg
 
 log = logging.getLogger("llm")
+
+OPENCODE_BASE = "https://opencode.ai/inference/go/openai/v1"
+DEEPSEEK_FLASH = "deepseek-v4.1-flash"
 
 _MD_RE = re.compile(r"[*_#`>|]+")
 _WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
@@ -126,7 +131,15 @@ class Dialog:
         self._warm_retry_at = 0.0
         self._warming = False
         self._last_fallback_ms = None
+        self._last_answer = None
+        self._session_key = secrets.token_bytes(32)
         self.assistant = None
+
+    def _go_session(self, key: str) -> str | None:
+        if self.cfg.base_url.rstrip("/") != OPENCODE_BASE:
+            return None
+        # A fresh keyed pseudonym per account/device and bridge process. Never send its name.
+        return "ses_" + hashlib.blake2s(key.encode(), key=self._session_key, digest_size=16).hexdigest()
 
     def reset(self, key: str) -> None:
         self._history.pop(key, None)
@@ -208,8 +221,11 @@ class Dialog:
 
     def local_stats(self):
         if self._local_cache():
-            return {"warming": self._warming, "warmed": self._warmed == self._generation(datetime.now(ZoneInfo(self.tz))),
-                    "last_phrase_ms": self._last_fallback_ms}
+            stats = {"warming": self._warming, "warmed": self._warmed == self._generation(datetime.now(ZoneInfo(self.tz))),
+                     "last_phrase_ms": self._last_fallback_ms}
+            if self._last_answer:
+                stats["last_answer"] = self._last_answer.copy()
+            return stats
 
     def _messages(self, key: str, text: str, extra: str = "", memory: str = "",
                   speaker: str | None = None, *, cached=False) -> list[dict]:
@@ -257,7 +273,8 @@ class Dialog:
         del hist[: max(0, len(hist) - 2 * self.cfg.history_turns)]
         self._last[key] = time.time()
 
-    async def _tokens(self, messages: list[dict], fallback: bool = False, max_tokens: int | None = None, json_mode: bool = False) -> AsyncIterator[str]:
+    async def _tokens(self, messages: list[dict], fallback: bool = False, max_tokens: int | None = None, json_mode: bool = False,
+                      *, session_id: str | None = None) -> AsyncIterator[str]:
         body: dict = {
             "model": self.cfg.model,
             "messages": messages,
@@ -265,7 +282,12 @@ class Dialog:
             "max_tokens": max_tokens or self.cfg.max_tokens,
             "stream": True,
         }
-        if self._extra_ok and not fallback:
+        go = not fallback and self.cfg.base_url.rstrip("/") == OPENCODE_BASE
+        if go:
+            if not self.cfg.api_key:
+                raise RuntimeError("Не настроен ключ OpenCode Go")
+            body["thinking"] = {"type": "disabled"}
+        elif self._extra_ok and not fallback:
             body.update(self.cfg.extra_body)
         if fallback:
             body.update({"model": self.cfg.fallback_model, "think": False, "chat_template_kwargs": {"enable_thinking": False}})
@@ -276,21 +298,23 @@ class Dialog:
         if not key:
             key = "none" if fallback and self._local_cache() else os.environ.get("GROQ_API_KEY", "none")
         headers = {"Authorization": f"Bearer {key}"}
+        if go:
+            headers.update({"x-opencode-session": session_id or "ses_" + secrets.token_hex(16),
+                            "User-Agent": "Kolonka-Mini/1"})
         async with self._client.stream("POST", url, json=body, headers=headers) as r:
             if r.status_code == 400 and json_mode:
                 await r.aread()
-                async for t in self._tokens(messages, fallback=fallback, max_tokens=max_tokens):
+                async for t in self._tokens(messages, fallback=fallback, max_tokens=max_tokens, session_id=session_id):
                     yield t
                 return
-            if r.status_code == 400 and self._extra_ok and self.cfg.extra_body and not fallback:
-                err = (await r.aread()).decode(errors="replace")
-                log.warning("Сервер не принял extra_body (%s), повторяю без него: %.200s", list(self.cfg.extra_body), err)
+            if r.status_code == 400 and self._extra_ok and self.cfg.extra_body and not fallback and not go:
+                log.warning("Сервер не принял extra_body, повторяю без него")
                 self._extra_ok = False
                 async for t in self._tokens(messages, fallback=fallback, max_tokens=max_tokens, json_mode=json_mode):
                     yield t
                 return
-            if r.status_code >= 400:
-                raise RuntimeError(f"LLM HTTP {r.status_code}: {(await r.aread()).decode(errors='replace')[:300]}")
+            if r.status_code != 200:
+                raise RuntimeError(f"LLM HTTP {r.status_code}")
             async for line in r.aiter_lines():
                 if not line.startswith("data:"):
                     continue
@@ -298,17 +322,21 @@ class Dialog:
                 if data == "[DONE]":
                     break
                 try:
-                    delta = json.loads(data)["choices"][0].get("delta") or {}
+                    event = json.loads(data)
+                    if go and (event.get("error") or event.get("model") != self.cfg.model):
+                        raise RuntimeError("OpenCode Go не подтвердил запрошенную модель")
+                    delta = event["choices"][0].get("delta") or {}
                 except (ValueError, KeyError, IndexError):
                     continue
                 if delta.get("content"):  # reasoning_content и т.п. пропускаем
                     yield delta["content"]
 
-    async def _phrases(self, messages, fallback) -> AsyncIterator[str]:
+    async def _phrases(self, messages, fallback, session_id=None) -> AsyncIterator[str]:
         quick = self._local_cache() and (fallback or self.cfg.local_race_ms > 0)
         splitter = SentenceSplitter(first_min=3 if quick else 12, quick_start=quick)
         state, pending = "start", ""
-        async with aclosing(self._tokens(messages, fallback=fallback)) as tokens:
+        opts = {"session_id": session_id} if session_id and not fallback else {}
+        async with aclosing(self._tokens(messages, fallback=fallback, **opts)) as tokens:
             async for tok in tokens:
                 if state != "normal":
                     pending += tok
@@ -332,7 +360,7 @@ class Dialog:
             if phrase := clean_for_speech(part):
                 yield phrase
 
-    async def _reply(self, messages):
+    async def _reply(self, messages, session_id=None):
         """Выбираем первую готовую фразу. После неё отдаём только её поток."""
         cfg = self.cfg
         reserve = bool(cfg.fallback_base_url)
@@ -344,7 +372,7 @@ class Dialog:
         started = {}
 
         async def first(source):
-            it = self._phrases(messages(source), source)
+            it = self._phrases(messages(source), source, session_id)
             streams[source] = it
             async with asyncio.timeout(cfg.fallback_first_token_timeout if source else cfg.first_token_timeout):
                 return await anext(it)
@@ -434,10 +462,16 @@ class Dialog:
         def messages(fallback):
             return self._messages(key, text, extra, memory, speaker, cached=fallback and self._local_cache())
 
-        async with aclosing(self._reply(messages)) as reply:
+        async with aclosing(self._reply(messages, self._go_session(key))) as reply:
             async for fallback, phrase in reply:
                 if not full:
                     now = time.monotonic()
+                    name = "Резервная" if fallback else "Основная"
+                    if fallback and self.cfg.fallback_model == "qwen4-kolonka":
+                        name = "Qwen4"
+                    elif not fallback and self.cfg.model == DEEPSEEK_FLASH:
+                        name = "DeepSeek Flash"
+                    self._last_answer = {"source": name, "ms": round((now - t0) * 1000)}
                     log.info("LLM первая фраза через %.2fs (контекст %.2fs, генерация %.2fs, резерв %s)",
                              now - t0, started - t0, now - started, fallback)
                 full.append(phrase)

@@ -2,7 +2,7 @@
    (планы, память, история, настройки, диагностика, о приложении). */
 const { createApp, reactive, ref, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
-const PANEL_VERSION = "3.45.0";
+const PANEL_VERSION = "3.46.0";
 
 function freshDrafts() {
   // Только в памяти текущей сессии. Переход на другой экран не отправляет форму.
@@ -2329,7 +2329,7 @@ const diagView = {
           </div>
           <div v-if="store.diag.asr?.last">
             <dt>Последняя фраза</dt>
-            <dd>{{ ({google: 'Gemini', gigaam: 'GigaAM', openai: 'OpenAI'})[store.diag.asr.last.backend] || 'Другой движок' }}
+            <dd>{{ ({gigaam: 'GigaAM', openai: 'OpenAI'})[store.diag.asr.last.backend] || 'Другой движок' }}
               <span v-if="store.diag.asr.last.prepared"> · начато в паузе</span>
               · ожидание {{ store.diag.asr.last.ms }} мс{{ store.diag.asr.last.recognized ? '' : ' · без текста' }}</dd>
           </div>
@@ -2347,6 +2347,10 @@ const diagView = {
           <div><dt>Телевизор</dt><dd>{{ store.diag.tv || 'Нет данных' }}</dd></div>
           <div><dt>Всего соединений с сервером</dt><dd>{{ store.diag.connections ?? 'Нет данных' }}</dd></div>
           <div><dt>Модель</dt><dd>{{ store.diag.llm_fallback ? 'Резервная' : 'Основная' }}</dd></div>
+          <div v-if="store.diag.local_llm?.last_answer">
+            <dt>Последний ответ модели</dt>
+            <dd>{{ store.diag.local_llm.last_answer.source }} · первая фраза за {{ store.diag.local_llm.last_answer.ms }} мс</dd>
+          </div>
           <div v-if="store.diag.local_llm">
             <dt>Прогрев резерва</dt>
             <dd>{{ store.diag.local_llm.warming ? 'Идёт прогрев' : store.diag.local_llm.warmed ? 'Выполнен' : 'Ожидание' }}</dd>

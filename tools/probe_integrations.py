@@ -145,7 +145,7 @@ def asr_probe():
         body = {"model": "", "voice": tts.voice, "input": "Привет, как дела?", "response_format": "wav"}
         st, raw, _dt = http("POST", str(tts.base_url).rstrip("/") + "/audio/speech", body, timeout=60)
         if st != 200:
-            report("asr cloud synth", "FAIL", "tts status=" + str(st))
+            report("asr test synth", "FAIL", "tts status=" + str(st))
             return
         with wave.open(io.BytesIO(raw), "rb") as w:
             frames = w.readframes(w.getnframes())
@@ -165,9 +165,9 @@ def asr_probe():
         ok = info["backend"] == cfg.asr.engine and "привет" in (text or "").lower()
         report("asr primary", "PASS" if ok else "FAIL",
                "engine=" + info["backend"] + " dt=" + str(info["ms"]) + "ms")
-        if cfg.asr.engine == "google":
+        if cfg.asr.engine == "openai":
             from unittest.mock import patch
-            with patch.object(rec, "_transcribe_google", side_effect=TimeoutError()):
+            with patch.object(rec, "_transcribe_openai", side_effect=TimeoutError()):
                 rec._cloud_down_until = 0
                 text_fb = asyncio.run(rec.transcribe(pcm))
             fallback = rec.diagnostics()["last"]
@@ -175,7 +175,7 @@ def asr_probe():
             report("asr local fallback (simulated timeout)", "PASS" if ok_fb else "FAIL",
                    "dt=" + str(fallback["ms"]) + "ms")
     except Exception as e:
-        report("asr cloud synth", "FAIL", type(e).__name__)
+        report("asr test synth", "FAIL", type(e).__name__)
 
 
 def zgpd_chain_probe():

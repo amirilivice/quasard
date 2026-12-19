@@ -30,12 +30,12 @@ class QuestionPreviewTests(IsolatedAsyncioTestCase):
         session = self.session = UniproxySession.__new__(UniproxySession)
         session.cfg = Config()
         cfg = session.cfg.asr
-        cfg.engine, cfg.quick_questions, cfg.preview_questions = "google", True, True
+        cfg.engine, cfg.quick_questions, cfg.preview_questions = "openai", True, True
         cfg.vad_silence_ms = 1000
         self.rec = Recognizer(cfg)
         self.rec._local_ready = True
         self.rec._transcribe_local = Mock(return_value="Почему птицы летают?")
-        self.rec._transcribe_google = Mock(return_value="Полная запись")
+        self.rec._transcribe_openai = Mock(return_value="Полная запись")
         session.svc = SimpleNamespace(recognizer=self.rec)
         session.session_id = session.device_id = "test"
         session._tasks = set()
@@ -70,7 +70,7 @@ class QuestionPreviewTests(IsolatedAsyncioTestCase):
         self.session.send_json.assert_not_awaited()
         await self.finish()
         self.session._answer.assert_awaited_once_with("ref", "id", 1, "Почему птицы летают?")
-        self.rec._transcribe_google.assert_not_called()
+        self.rec._transcribe_openai.assert_not_called()
         self.rec._transcribe_local.assert_called_once()
         self.assertTrue(self.rec.last_decode["prepared"])
         self.assertNotIn("reply_ms", self.rec.last_decode)
@@ -138,7 +138,7 @@ class QuestionPreviewTests(IsolatedAsyncioTestCase):
         size = self.req.preview.pcm.size
         self.assertEqual(await self.req.preview.task, "")
         await self.finish()
-        self.assertGreater(self.rec._transcribe_google.call_args.args[0].size, size)
+        self.assertGreater(self.rec._transcribe_openai.call_args.args[0].size, size)
         self.session._answer.assert_awaited_once_with("ref", "id", 1, "Полная запись")
 
     async def test_pending_question_loses_race_to_good_cloud_text(self):
@@ -150,7 +150,7 @@ class QuestionPreviewTests(IsolatedAsyncioTestCase):
         self.assertEqual(await self.rec.transcribe(pcm, prepared=task), "Полная запись")
         self.assertTrue(task.cancelled())
         self.rec._transcribe_local.assert_not_called()
-        self.assertEqual(self.rec.last_decode["backend"], "google")
+        self.assertEqual(self.rec.last_decode["backend"], "openai")
 
     async def test_cloud_failure_during_pending_command_gets_final_local_audio(self):
         released = asyncio.Event()
@@ -164,7 +164,7 @@ class QuestionPreviewTests(IsolatedAsyncioTestCase):
             loop.call_soon_threadsafe(released.set)
             raise TimeoutError
 
-        self.rec._transcribe_google.side_effect = failed_cloud
+        self.rec._transcribe_openai.side_effect = failed_cloud
         self.rec._transcribe_local.return_value = "Выключи телевизор"
         pcm = np.full(24000, .1, np.float32)
         task = asyncio.create_task(pending_command())
@@ -180,7 +180,7 @@ class QuestionPreviewTests(IsolatedAsyncioTestCase):
 
         async def new_voice(*args):
             last = self.rec.last_decode
-            self.rec._result(time.monotonic(), "google", "Другая запись")
+            self.rec._result(time.monotonic(), "openai", "Другая запись")
             self.assertIsNot(self.rec.last_decode, last)
             self.assertIs(self.session._voice_timing.stats, last)
 

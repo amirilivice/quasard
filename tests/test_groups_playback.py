@@ -105,8 +105,8 @@ class Groups(unittest.IsolatedAsyncioTestCase):
         await self.say("Да", "res")
 
     async def test_double_check_local_only_strict_for_action_qualifiers_and_doubt(self):
-        rec = Recognizer(AsrCfg(engine="google"))
-        rec._transcribe_google = Mock(side_effect=AssertionError)
+        rec = Recognizer(AsrCfg(engine="openai"))
+        rec._transcribe_openai = Mock(side_effect=AssertionError)
         raw = "Продолжу все таймеры."
         correct = "Продолжи все таймеры."
         pcm = np.zeros(48000, np.float32)
@@ -125,7 +125,7 @@ class Groups(unittest.IsolatedAsyncioTestCase):
         rec._transcribe_local.assert_not_called()
         self.assertEqual(await refine(raw), correct)
         self.assertEqual(rec._transcribe_local.call_count, 2)
-        rec._transcribe_google.assert_not_called()
+        rec._transcribe_openai.assert_not_called()
         self.assertEqual(self.before, self.fx.jobs())
 
 
@@ -148,8 +148,8 @@ class Selection(unittest.IsolatedAsyncioTestCase):
             self.fx.no_device()
 
     async def test_clipped_pause_requires_two_agreeing_local_requests(self):
-        rec = Recognizer(AsrCfg(engine="google"))
-        rec._transcribe_google = Mock(side_effect=AssertionError)
+        rec = Recognizer(AsrCfg(engine="openai"))
+        rec._transcribe_openai = Mock(side_effect=AssertionError)
         pcm = np.zeros(48000, np.float32)
         raw, request = "Поставь фильм на паузу?", "Поставишь фильм на паузу?"
         self.fx.offer()
@@ -173,7 +173,7 @@ class Selection(unittest.IsolatedAsyncioTestCase):
         rec._transcribe_local.reset_mock()
         self.assertEqual(await refine(), raw)
         rec._transcribe_local.assert_not_called()
-        rec._transcribe_google.assert_not_called()
+        rec._transcribe_openai.assert_not_called()
         self.tv.execute.assert_not_awaited()
         self.s._music_command.assert_not_awaited()
 

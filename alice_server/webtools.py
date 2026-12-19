@@ -414,7 +414,7 @@ async def _currency(text: str) -> str | None:
     return ("Курс ЦБ РФ на " + (date[1] if date else "дату публикации") + ": " + ", ".join(out) + ".") if out else None
 
 
-async def _news(text: str) -> str | None:
+async def _news(text: str, *, search=False) -> str | None:
     xml = await _cached_fetch("lenta", 15 * 60, "https://lenta.ru/rss/news", follow_redirects=True)
     if xml is None:
         return None
@@ -425,7 +425,7 @@ async def _news(text: str) -> str | None:
     if words:
         items = [i for i in items if any(w in ((i.findtext("title") or "") + " " + (i.findtext("description") or "")).lower() for w in words)]
     if not items:
-        return "В текущей ленте Lenta.ru новостей по этой теме не нашла."
+        return None if search else "В текущей ленте Lenta.ru новостей по этой теме не нашла."
     titles = [(i.findtext("title") or "").strip() for i in items[:4]]
     now = datetime.now(ZoneInfo("Europe/Moscow"))
     return f"Заголовки Lenta.ru, проверено {now:%d.%m в %H:%M}: " + "; ".join(titles) + "."
@@ -479,30 +479,14 @@ async def horoscope_context(sign: tuple[str, str]) -> str | None:
             f"не выдумывай деталей сверх текста.")
 
 
-async def _gnews_search(query: str, limit: int = 5) -> str | None:
-    """Google News RSS: свежие заголовки по любому запросу — DDG с этого IP блокируют."""
-    try:
-        async with httpx.AsyncClient(timeout=8, headers=_UA) as c:
-            r = await c.get("https://news.google.com/rss/search",
-                            params={"q": query, "hl": "ru", "gl": "RU", "ceid": "RU:ru"})
-            r.raise_for_status()
-        items = ET.fromstring(r.text).findall("./channel/item")
-        if not items:
-            return None
-        lines = [f"Поиск Google News по запросу «{query}» (используй в ответе, называй источники):"]
-        for i, it in enumerate(items[:limit], 1):
-            title = (it.findtext("title") or "").strip()
-            src = it.find("source")
-            pub = (it.findtext("pubDate") or "").strip()[:16]
-            extra = ", ".join(x for x in ((src.text if src is not None else ""), pub) if x)
-            lines.append(f"{i}) {title}" + (f" [{extra}]" if extra else ""))
-        return "\n".join(lines)
-    except Exception as e:  # noqa: BLE001
-        log.warning("поиск: Google News недоступен: %s", type(e).__name__)
+async def _news_search(query: str) -> str | None:
+    # Filter the cached feed here. Do not send search terms to the news site.
+    if not _NEWS_RE.search(query):
         return None
+    return await _news(query, search=True)
 
 
-_GOOGLE_VERB_RE = re.compile(r"\b(?:за|по)?гугл(?:и|ить|ишь|ите|ани)\b", re.I)
+_COLLOQUIAL_SEARCH_RE = re.compile(r"\b(?:за|по)?гугл(?:и|ить|ишь|ите|ани)\b", re.I)
 _SEARCH_VERB_RE = re.compile(r"\b(?:ищи|найди|узнай|поищи(?:те)?|поискать|найти|узнать|проверь(?= (?:информацию|новости|дату выхода)))\b", re.I)
 _NET_RE = re.compile(
     r"\b(?:(?:в|по|из)\s+(?:интернет[аеу]?|инет[аеу]?|сети|гугл[еау]?|google|яндекс[еау]?)|онлайн)\b", re.I)
@@ -543,7 +527,7 @@ def _search_plan(text: str) -> tuple[bool, str]:
                  r"в (?:эмби|emby|згпд)|мои (?:дела|заметки|напоминания|покупки))\b", body, re.I):
         return False, ""
     net = _NET_RE.search(body)
-    verbs = [_GOOGLE_VERB_RE.search(body), _SEARCH_VERB_RE.search(body)]
+    verbs = [_COLLOQUIAL_SEARCH_RE.search(body), _SEARCH_VERB_RE.search(body)]
     if net:
         verbs.append(_LOOK_RE.search(body))
     verb = min(filter(None, verbs), key=lambda mark: mark.start(), default=None)
@@ -553,7 +537,7 @@ def _search_plan(text: str) -> tuple[bool, str]:
         return False, ""
     if verb.start() and re.search(r"\b(?:не|никогда|отмена|цитата|сказал\w*|пример|фраз\w*)\b", body[:verb.start()], re.I):
         return False, ""
-    if verb.start() and not net and not _GOOGLE_VERB_RE.search(body):
+    if verb.start() and not net and not _COLLOQUIAL_SEARCH_RE.search(body):
         return False, ""
     if not net and verb[0].lower() in {"найти", "поискать", "узнать"} and body == text.strip(_TRIM):
         return False, ""
@@ -563,7 +547,7 @@ def _search_plan(text: str) -> tuple[bool, str]:
         if net.end() <= verb.start():
             left = _NET_RE.sub(" ", left, count=1)
         elif (not re.sub(r"\b(?:мне|нам|пожалуйста|ка)\b", "", right[:net.start() - verb.end()], flags=re.I).strip(_TRIM)
-              or not body[net.end():].strip(_TRIM) and not _GOOGLE_VERB_RE.search(body)):
+              or not body[net.end():].strip(_TRIM) and not _COLLOQUIAL_SEARCH_RE.search(body)):
             right = _NET_RE.sub(" ", right, count=1)
     left, right = (part.strip(_TRIM) for part in (left, right))
     if left.lower() in {"выполни", "сделай", "запусти", "произведи"} or (
@@ -581,7 +565,7 @@ def _search_plan(text: str) -> tuple[bool, str]:
 
 def explicit_search(text: str) -> bool:
     lead = _LEAD.sub("", text.strip(_TRIM))
-    marked = (_NET_RE.search(text) or _GOOGLE_VERB_RE.search(text) or _FRESH.match(lead)
+    marked = (_NET_RE.search(text) or _COLLOQUIAL_SEARCH_RE.search(text) or _FRESH.match(lead)
               or re.match(r"(?:поищи|найди|узнай|провер[ьи]) (?:мне )?(?:информацию|инфу|сведения|"
                           r"(?:свежие |последние )?новости|отзывы|дату выхода)\b", lead, re.I))
     return bool(marked and _search_plan(text)[0])
@@ -714,10 +698,10 @@ _SEARCH_BUDGET = 3.8
 
 
 async def _web_search(query: str, limit: int = 5) -> str | None:
-    """Справка для модели: mwmbl-поиск, DuckDuckGo, Google News и Википедия тянутся параллельно."""
+    """Справка для модели: mwmbl-поиск, DuckDuckGo, лента новостей и Википедия тянутся параллельно."""
     tasks = [asyncio.create_task(fetch) for fetch in (
         _mwmbl_search(query, limit), _ddg_search(query, limit),
-        _gnews_search(query), _wiki_search(query))]
+        _news_search(query), _wiki_search(query))]
     try:
         # Keep completed sources even if one of the four providers hangs.
         await asyncio.wait(tasks, timeout=_SEARCH_BUDGET)

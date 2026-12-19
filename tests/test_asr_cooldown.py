@@ -20,7 +20,7 @@ class CloudCooldownTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.cfg = AsrCfg(engine="google")
+        self.cfg = AsrCfg(engine="openai")
 
     def test_cooldown_survives_restart(self):
         first = Recognizer(self.cfg, state_dir=self.tmp.name)

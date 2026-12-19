@@ -316,10 +316,9 @@ class WarmVoiceTests(unittest.IsolatedAsyncioTestCase):
         from alice_server.tts import Synthesizer
 
         with tempfile.TemporaryDirectory() as tmp:
-            cfg = TtsCfg(engine="openai", fallback_engine="gemini")
+            cfg = TtsCfg(engine="openai", fallback_base_url="https://unused.test/v1")
             voice = Synthesizer(cfg, Path(tmp))
             voice._client = Mock(post=AsyncMock(side_effect=ConnectionError))
-            voice._gemini = AsyncMock()
             await voice.warm_local()
             cfg.preload_local = True
             for url in ("http://127.0.0.1@example.com", "https://example.com", "http://localhost:8778"):
@@ -331,5 +330,4 @@ class WarmVoiceTests(unittest.IsolatedAsyncioTestCase):
             await voice.warm_local()
             voice._client.post.assert_awaited_once()
             self.assertEqual(voice._client.post.await_args.kwargs["json"]["input"], "Да.")
-            voice._gemini.assert_not_awaited()
             self.assertFalse(list(voice.cache_dir.iterdir()))

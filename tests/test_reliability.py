@@ -118,9 +118,9 @@ class ProbeModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(self.svc.dialog._primary_retry_at, time.monotonic() + 29)
 
     async def test_models_prefixed_ids_still_match(self):
-        # Gemini-совместимый слой отдаёт id вида "models/<имя>" — совпадение должно учитываться.
-        self.svc.cfg.llm.model = "gemini-flash-lite-latest"
-        self.svc.dialog._client = self._client(ids=["models/gemini-flash-lite-latest"])
+        # Внешний сервер отдаёт id вида "models/<имя>" — совпадение должно учитываться.
+        self.svc.cfg.llm.model = "deepseek-v4.1-flash"
+        self.svc.dialog._client = self._client(ids=["models/deepseek-v4.1-flash"])
         await self.a.probe_model()
         self.assertEqual(self.svc.dialog._primary_retry_at, 0)
 

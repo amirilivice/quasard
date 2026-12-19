@@ -362,7 +362,7 @@ class Assistant:
     async def _warm_voice(self):
         audio = await self.svc.tts.warm_local()
         cfg = self.svc.cfg.asr
-        if not (audio and cfg.quick_questions and cfg.preload_local and cfg.engine == "google"):
+        if not (audio and cfg.quick_questions and cfg.preload_local and cfg.engine in ("gigaam", "openai")):
             return
         pcm, rate = audio
         if rate == 48000 and self.svc.recognizer.diagnostics()["local_ready"]:
@@ -379,7 +379,7 @@ class Assistant:
             response = await self.svc.dialog._client.get(self.svc.cfg.llm.base_url.rstrip("/") + "/models",
                 timeout=3.0, headers={"Authorization": "Bearer " + (self.svc.cfg.llm.api_key or "none")})
             response.raise_for_status()
-            # Gemini-совместимый эндпоинт отдаёт id с префиксом "models/".
+            # Некоторые серверы отдают id с префиксом "models/".
             ids = {item.get("id", "").removeprefix("models/") for item in response.json().get("data", [])}
             if ids and self.svc.cfg.llm.model not in ids:
                 # Эндпоинт жив, но обслуживает другую модель — основная недоступна, идём в резерв.
