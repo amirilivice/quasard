@@ -30,17 +30,20 @@ PUBLIC_BASE = os.environ.get("ZGPD_PUBLIC_BASE", "http://192.168.200.2:8085")
 MUSIC_CONFIRM_TIMEOUT_S = 10.0
 MUSIC_CONFIRM_POLL_S = 1.5
 
-def _find_token() -> str:
+def _find_token(data_dir: Path) -> str:
     env = os.environ.get("ZGPD_TOKEN", "").strip()
     if env:
         return env
-    for p in (Path("data/zgpd_token.txt"), Path(r"E:\work\station-mini-root\assistant\zgpd_token.txt")):
-        if p.exists():
-            return p.read_text(encoding="utf-8").strip()
-    return ""
-
-
-TOKEN_FILE = Path("data/zgpd_token.txt")
+    # Match the stream proxy. Never pick up another user's file from cwd.
+    configured = os.environ.get("ZGPD_TOKEN_FILE", "").strip()
+    path = Path(configured) if configured else Path(data_dir) / "zgpd_token.txt"
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError) as exc:
+        log.warning("Не удалось прочитать настройки ЗГПД (%s)", type(exc).__name__)
+        return ""
 
 
 def _norm(s: str) -> str:
@@ -88,7 +91,7 @@ class Music:
         self.player_state_ts: dict[str, float] = {}
         self.player_state_src_ts: dict[str, float] = {}
         self.playback_starts: dict[str, tuple[str, str, float]] = {}
-        self._token = _find_token()
+        self._token = _find_token(data_dir)
         self._media = ""
         self._media_ts = 0.0
         self._headers = {"Authorization": "Bearer " + self._token, "User-Agent": "yandex-station-mini"}

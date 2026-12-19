@@ -4,7 +4,7 @@
 Ничего не запускает на устройствах и не меняет состояние:
 - TTS: крошечный синтез «Привет» в Никуда (байты отбрасываются), замер dt.
 - Vacuum: GET /status локального сервиса (battery/state).
-- ZGPD-прокси: GET / - любой HTTP-ответ значит процесс жив (роута корня нет).
+- ZGPD-прокси: GET /health с проверкой состояния.
 - Emby: GET /System/Info сервера из настроек интеграции. Не включает телевизор.
 
 Запуск: .venv/bin/python tools/probe_integrations.py (lotok-проба импортирует клиент моста)
@@ -77,8 +77,12 @@ def vacuum_probe():
 
 
 def zgpd_probe():
-    st, raw, dt = http("GET", "http://127.0.0.1:8085/", timeout=10)
-    ok = isinstance(st, int)  # любой HTTP-ответ = uvicorn жив; корня у прокси нет
+    st, raw, dt = http("GET", "http://127.0.0.1:8085/health", timeout=10)
+    try:
+        payload = json.loads(raw)
+    except ValueError:
+        payload = None
+    ok = st == 200 and isinstance(payload, dict) and payload.get("status") == "ok"
     report("zgpd proxy alive", "PASS" if ok else "FAIL",
            "status=" + str(st) + " dt=%.2fs" % dt)
 
