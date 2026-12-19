@@ -17,7 +17,9 @@ import time
 import unicodedata
 import wave
 
+from collections import deque
 from pathlib import Path
+from statistics import median
 
 import numpy as np
 
@@ -207,7 +209,19 @@ class EndpointDetector:
             if hint:
                 self._quiet.hints[i:i + 2] = [True, True]
 
-    def speech_only(self, pcm: np.ndarray, pad_ms: int = 480, max_gap_ms: int = 300) -> np.ndarray:
+    PAD_MS = 480
+    MAX_GAP_MS = 300
+
+    def _windows(self, ms: int) -> int:
+        return max(1, ms * ASR_RATE // 1000 // self._win)
+
+    def tail_complete(self, marker: tuple[int, int]) -> bool:
+        """Further silence won't lengthen speech_only. Still compare all samples at the endpoint."""
+        pad = self._windows(self.PAD_MS)
+        gap = self._windows(self.MAX_GAP_MS)
+        return len(self._flags) - marker[1] - 1 >= pad + gap
+
+    def speech_only(self, pcm: np.ndarray, pad_ms: int = PAD_MS, max_gap_ms: int = MAX_GAP_MS) -> np.ndarray:
         """Вырезает тишину по разметке VAD: обрезает края и сжимает длинные паузы.
 
         Модели меньше работы, а в паузах не появляются «призрачные» слова."""
@@ -232,12 +246,12 @@ class EndpointDetector:
             # A quiet first word (especially a negation) must survive even when
             # only the second half of a sentence was strong enough to trigger VAD.
             flags[self._start_window:] |= self._quiet.hints
-        win, pad = self._win, max(1, pad_ms * ASR_RATE // 1000 // self._win)
+        win, pad = self._win, self._windows(pad_ms)
         keep = flags.copy()
         for shift in range(1, pad + 1):  # расширяем речь на pad окон в обе стороны
             keep[shift:] |= flags[:-shift]
             keep[:-shift] |= flags[shift:]
-        max_gap = max(1, max_gap_ms * ASR_RATE // 1000 // win)
+        max_gap = self._windows(max_gap_ms)
         out, gap = [], 0
         for i, k in enumerate(keep):
             gap = 0 if k else gap + 1
@@ -257,6 +271,7 @@ class Recognizer:
         self._model = None
         self._local_ready = False
         self.last_decode = None
+        self._reply_times: deque[tuple[int, int | None]] = deque(maxlen=20)
         self._model_load_lock = threading.Lock()
         self._lock = threading.Lock()
         self._cloud_down_until = 0.0
@@ -370,14 +385,32 @@ class Recognizer:
             pcm = np.interp(np.arange(0, pcm.size, speed), np.arange(pcm.size), pcm).astype(np.float32)
         return _usable_transcript(self._transcribe_local(self._normalize(pcm)), self.cfg.language)
 
+    def note_reply(self, reply_ms: int, quiet_ms: int | None) -> None:
+        # Only the first real audio packet counts. Never retain the request here.
+        self._reply_times.append((reply_ms, quiet_ms))
+
+    def _recent_replies(self) -> dict:
+        samples = list(self._reply_times)
+        if not samples:
+            return {"count": 0}
+        after = [ms for ms, _ in samples]
+        result = {"count": len(after), "within_2s": sum(ms <= 2000 for ms in after),
+                  "median_ms": round(median(after)), "max_ms": max(after)}
+        total = [ms + quiet for ms, quiet in samples if quiet is not None]
+        if total:
+            result["with_pause"] = {"count": len(total), "median_ms": round(median(total)),
+                                    "within_2s": sum(ms <= 2000 for ms in total)}
+        return result
+
     def diagnostics(self) -> dict:
-        return {"local_ready": self._local_ready, "last": self.last_decode,
+        return {"local_ready": self._local_ready, "last": self.last_decode, "recent": self._recent_replies(),
                 "cooldown_s": max(0, int(self._cloud_down_until - time.monotonic()))}
 
-    def _result(self, start, backend, text, *, prepared=False):
-        # Do not keep audio, text or device identifiers in diagnostics.
-        stats = {"backend": backend, "ms": round((time.monotonic() - start) * 1000),
-                 "recognized": bool(text)}
+    def _result(self, start, backend, text, *, prepared=False, stats=None):
+        # The calling session owns this dict, even when two worker threads finish together.
+        if stats is None:
+            stats = {}
+        stats.update(backend=backend, ms=round((time.monotonic() - start) * 1000), recognized=bool(text))
         if prepared:
             stats["prepared"] = True
         self.last_decode = stats
@@ -402,21 +435,22 @@ class Recognizer:
             log.info("Облачное ASR: непригодная транскрипция, пробую GigaAM на этой записи")
         return text
 
-    def transcribe_sync(self, pcm: np.ndarray) -> str:
-        start = time.monotonic()
+    def transcribe_sync(self, pcm: np.ndarray, *, stats=None, start=None) -> str:
+        if start is None:
+            start = time.monotonic()
         if pcm.size < ASR_RATE // 5:
             return ""
         pcm = self._normalize(pcm)
         engine = self.cfg.engine
         if engine == "openai" and time.monotonic() >= self._cloud_down_until:
             if text := self._remote_text(pcm):
-                return self._result(start, engine, text)
+                return self._result(start, engine, text, stats=stats)
         try:
             local = _usable_transcript(self._transcribe_local(pcm), self.cfg.language)
         except Exception:
-            self._result(start, "gigaam", "")
+            self._result(start, "gigaam", "", stats=stats)
             raise
-        return self._result(start, "gigaam", local)
+        return self._result(start, "gigaam", local, stats=stats)
 
     def _note_cloud_failure(self, exc: Exception) -> None:
         # Облако выключается на время, а не ретраится внутри фразы: 429 на бесплатном тарифе
@@ -437,31 +471,35 @@ class Recognizer:
         return (self.cfg.quick_questions and self.cfg.preview_questions and self.cfg.engine in ("openai", "gigaam")
                 and self._local_ready and _is_russian(self.cfg.language) and not self._lock.locked())
 
-    async def prepare_question(self, pcm: np.ndarray) -> str:
+    async def prepare_local(self, pcm: np.ndarray) -> str:
         """Одно локальное чтение в паузе, без облака, действий и изменений диагностики."""
         try:
-            text = await asyncio.to_thread(self.local_variant, pcm)
+            return await asyncio.to_thread(self.local_variant, pcm)
         except Exception as exc:
             log.debug("Предварительное распознавание пропущено (%s)", type(exc).__name__)
             return ""
+
+    async def prepare_question(self, pcm: np.ndarray) -> str:
+        text = await self.prepare_local(pcm)
         return text if _quick_question(text) else ""
 
-    async def transcribe(self, pcm: np.ndarray, *, prepared: asyncio.Task[str] | None = None) -> str:
+    async def transcribe(self, pcm: np.ndarray, *, prepared: asyncio.Task[str] | None = None,
+                         stats: dict | None = None) -> str:
         start = time.monotonic()
         if not (self.cfg.quick_questions and self.cfg.engine in ("openai", "gigaam") and self._local_ready
                 and _is_russian(self.cfg.language) and ASR_RATE // 2 <= pcm.size <= 7 * ASR_RATE):
-            return await asyncio.to_thread(self.transcribe_sync, pcm)
+            return await asyncio.to_thread(self.transcribe_sync, pcm, stats=stats, start=start)
 
         if prepared is not None and (not self.cfg.preview_questions or prepared.cancelled()):
             prepared = None
         offline = self.cfg.engine == "gigaam" or start < self._cloud_down_until
         if prepared is not None and (prepared.done() or offline):
             if text := await prepared:
-                return self._result(start, "gigaam", text, prepared=True)
+                return self._result(start, "gigaam", text, prepared=True, stats=stats)
             # Для команды или сомнительного текста всегда нужна полная запись.
-            return await asyncio.to_thread(self.transcribe_sync, pcm)
+            return await asyncio.to_thread(self.transcribe_sync, pcm, stats=stats, start=start)
         if offline:
-            return await asyncio.to_thread(self.transcribe_sync, pcm)
+            return await asyncio.to_thread(self.transcribe_sync, pcm, stats=stats, start=start)
 
         audio = self._normalize(pcm)
         cloud = asyncio.create_task(asyncio.to_thread(self._remote_text, audio))
@@ -471,21 +509,21 @@ class Recognizer:
             if cloud not in done and not local.exception():
                 if prepared is not None:
                     if text := local.result():
-                        return self._result(start, "gigaam", text, prepared=True)
+                        return self._result(start, "gigaam", text, prepared=True, stats=stats)
                 else:
                     text = _usable_transcript(local.result(), self.cfg.language)
                     if _quick_question(text):
-                        return self._result(start, "gigaam", text)
+                        return self._result(start, "gigaam", text, stats=stats)
             if text := await cloud:
-                return self._result(start, "openai", text)
+                return self._result(start, "openai", text, stats=stats)
             try:
                 if prepared is not None:
                     if text := await prepared:
-                        return self._result(start, "gigaam", text, prepared=True)
+                        return self._result(start, "gigaam", text, prepared=True, stats=stats)
                     local = asyncio.create_task(asyncio.to_thread(self._transcribe_local, audio))
-                return self._result(start, "gigaam", _usable_transcript(await local, self.cfg.language))
+                return self._result(start, "gigaam", _usable_transcript(await local, self.cfg.language), stats=stats)
             except Exception:
-                self._result(start, "gigaam", "")
+                self._result(start, "gigaam", "", stats=stats)
                 raise
         finally:
             cloud.cancel()

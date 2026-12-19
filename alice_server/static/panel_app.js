@@ -2,7 +2,7 @@
    (планы, память, история, настройки, диагностика, о приложении). */
 const { createApp, reactive, ref, computed, watch, onMounted, onUnmounted, nextTick } = Vue;
 
-const PANEL_VERSION = "3.46.0";
+const PANEL_VERSION = "3.47.0";
 
 function freshDrafts() {
   // Только в памяти текущей сессии. Переход на другой экран не отправляет форму.
@@ -2330,7 +2330,7 @@ const diagView = {
           <div v-if="store.diag.asr?.last">
             <dt>Последняя фраза</dt>
             <dd>{{ ({gigaam: 'GigaAM', openai: 'OpenAI'})[store.diag.asr.last.backend] || 'Другой движок' }}
-              <span v-if="store.diag.asr.last.prepared"> · начато в паузе</span>
+              <span v-if="store.diag.asr.last.prepared"> · начато в паузе{{ store.diag.asr.last.full_clip ? ' по полной записи' : '' }}</span>
               · ожидание {{ store.diag.asr.last.ms }} мс{{ store.diag.asr.last.recognized ? '' : ' · без текста' }}</dd>
           </div>
           <div v-if="store.diag.asr?.last?.reply_ms != null">
@@ -2339,6 +2339,18 @@ const diagView = {
               <span v-if="store.diag.asr.last.quiet_ms != null"> · около {{ store.diag.asr.last.reply_ms + store.diag.asr.last.quiet_ms }} мс с паузой в конце речи</span>
             </dd>
           </div>
+          <template v-if="store.diag.asr?.recent?.count">
+            <div>
+              <dt>Голосовые ответы после записи</dt>
+              <dd>За 2 с или быстрее · {{ store.diag.asr.recent.within_2s }} из {{ store.diag.asr.recent.count }}
+                · медиана {{ store.diag.asr.recent.median_ms }} мс · максимум {{ store.diag.asr.recent.max_ms }} мс</dd>
+            </div>
+            <div v-if="store.diag.asr.recent.with_pause">
+              <dt>С паузой в конце речи</dt>
+              <dd>За 2 с или быстрее · {{ store.diag.asr.recent.with_pause.within_2s }} из {{ store.diag.asr.recent.with_pause.count }}
+                · медиана около {{ store.diag.asr.recent.with_pause.median_ms }} мс</dd>
+            </div>
+          </template>
           <div><dt>Пылесос</dt><dd>{{ store.diag.vacuum && typeof store.diag.vacuum === 'object'
             ? (store.diag.vacuum.state || 'Нет данных') + (store.diag.vacuum.battery != null ? ' · ' + store.diag.vacuum.battery + '%' : '')
             : (store.diag.vacuum || 'Нет данных') }}</dd></div>

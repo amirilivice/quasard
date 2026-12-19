@@ -28,6 +28,7 @@ class VacuumCommand:
     room: str | None
     mode: str
     action: str = "clean"
+    reuse_last: bool = False  # Only an omitted destination can refer to an earlier room.
 
 
 def match(text: str) -> VacuumCommand | None:
@@ -67,14 +68,28 @@ def match(text: str) -> VacuumCommand | None:
         if not found:
             return None
         rest = found.group(1) or ""
+    # An unrecognized room, negation, or interrupted sentence must never
+    # silently select the previous destination (which can be the entire flat).
+    omitted = all(word in {"мыть", "помыть", "вымыть", "пропылесосить", "убирать", "убраться",
+                           "пол", "полы", "пожалуйста"} for word in rest.split()) or rest in ("там же", "там")
     rest = re.sub(r"\b(?:мыть|помыть|вымыть|пропылесосить|убирать|убраться|пожалуйста|в|на|комнату|пол|полы)\b", " ", rest)
     rest = " ".join(rest.split())
     room = ROOM_ALIASES.get(rest)
+    if room is None:
+        # Only a self-correction between two known rooms, never an enumeration.
+        correction = re.fullmatch(
+            r"(?:не (\w+) а |(\w+) (?:ой )?(?:нет |хотя )(?:лучше )?(?:не (\w+) а )?)(\w+)", rest)
+        if correction:
+            first, previous, rejected, replacement = correction.groups()
+            old = ROOM_ALIASES.get(first or previous)
+            if old and (not rejected or ROOM_ALIASES.get(rejected) == old):
+                room = ROOM_ALIASES.get(replacement)
     if rest in ("везде", "все", "всю квартиру", "все комнаты", "во всей квартире", "во всех комнатах"):
         room = "все"
     if normalized in ("уберись", "уберись пожалуйста"):
         room = "все"
-    return VacuumCommand(room=room, mode="mop" if mop else "vacuum")
+    return VacuumCommand(room=room, mode="mop" if mop else "vacuum",
+                         reuse_last=room is None and omitted)
 
 
 class Vacuum:

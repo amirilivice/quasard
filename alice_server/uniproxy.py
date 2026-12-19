@@ -153,10 +153,17 @@ class ReplyTiming:
 
 
 @dataclass
-class QuestionPreview:
+class SpeechPreview:
     marker: tuple[int, int]
     pcm: np.ndarray = field(repr=False)
     task: asyncio.Task[str] = field(repr=False)
+    complete: bool = False
+
+    def matches(self, pcm: np.ndarray, engine: str) -> bool:
+        # Only a whitelisted question may come from a shorter recording.
+        if self.complete:
+            return engine == "gigaam" and np.array_equal(self.pcm, pcm)
+        return np.array_equal(self.pcm, pcm[:self.pcm.size])
 
 
 @dataclass
@@ -174,7 +181,7 @@ class VoiceRequest:
     wake_ack: bool = False
     interrupted: bool = False
     reference: np.ndarray | None = field(default=None, repr=False)
-    preview: QuestionPreview | None = field(default=None, repr=False)
+    preview: SpeechPreview | None = field(default=None, repr=False)
     preview_attempted: bool = False
     ended: float | None = None
 
@@ -477,22 +484,33 @@ class UniproxySession:
             self._prepare_question(req)
 
     def _prepare_question(self, req: VoiceRequest) -> None:
-        # Не более одной попытки на запись. Если человек продолжил говорить,
-        # распознаём полную фразу в обычном порядке.
-        if req.preview is not None:
-            if req.detector.pause_marker() != req.preview.marker or self._playing_now():
-                req.discard_preview()
+        previous = req.preview
+        if req.interrupted or req.reference is not None or self._playing_now():
+            req.discard_preview()
             return
-        if (req.preview_attempted or req.interrupted or req.reference is not None or self._playing_now()
-                or not req.detector.speech_started or not self.svc.recognizer.can_prepare()):
+        if not req.detector.speech_started or (previous is None and req.preview_attempted):
             return
         marker = req.detector.pause_marker()
-        if marker is not None:
-            pcm = req.detector.speech_only(req.decoder.pcm)
-            if ASR_RATE // 2 <= pcm.size <= 7 * ASR_RATE:
-                req.preview_attempted = True
-                task = self._spawn(self.svc.recognizer.prepare_question(pcm))
-                req.preview = QuestionPreview(marker, pcm, task)
+        if previous is not None:
+            if marker != previous.marker:
+                req.discard_preview()
+                return
+            # A local command already needs a second decode of the full clip.
+            # Move it into the pause only once, without starting two decoders at once.
+            if (previous.complete or self.cfg.asr.engine != "gigaam" or not previous.task.done()
+                    or previous.task.cancelled() or previous.task.exception() or previous.task.result()):
+                return
+        if marker is None or not self.svc.recognizer.can_prepare():
+            return
+        complete = self.cfg.asr.engine == "gigaam" and req.detector.tail_complete(marker)
+        if previous is not None and not complete:
+            return
+        pcm = req.detector.speech_only(req.decoder.pcm)
+        if ASR_RATE // 2 <= pcm.size <= 7 * ASR_RATE:
+            req.preview_attempted = True
+            rec = self.svc.recognizer
+            task = self._spawn(rec.prepare_local(pcm) if complete else rec.prepare_question(pcm))
+            req.preview = SpeechPreview(marker, pcm, task, complete)
 
     # ------------------------------------------------------------ System
 
@@ -544,7 +562,7 @@ class UniproxySession:
         pending = ctx.get("pending")
         if ctx.get("dialog") == self.session_id and (
                 ctx.get("schedule_focus") or ctx.get("shopping_focus")
-                or pending in ("schedule_time", "schedule_label", "alarm_confirm", "note_text", "media_choice", "emby_episode", "timer_choice", "job_choice")
+                or pending in ("schedule_time", "schedule_label", "alarm_confirm", "note_text", "media_choice", "emby_episode", "timer_choice", "job_choice", "vacuum_room")
                 or (cancel and pending and pending != "scenario_draft")):
             assistant.store.set_context(self.device_id)
         series = assistant.media_dialogue.pending.get(self.device_id)
@@ -732,18 +750,20 @@ class UniproxySession:
             req.preview = None
             if (reason != "vad" or reference is not None or playing or req.interrupted
                     or preview.marker != detector.pause_marker()
-                    or not np.array_equal(preview.pcm, pcm[:preview.pcm.size])):
+                    or not preview.matches(pcm, self.cfg.asr.engine)):
                 preview.task.cancel()
                 preview = None
         quiet_speech = not detector.speech_started and detector.has_speech()
+        stats = {}
         try:
             if detector.speech_started or quiet_speech:
                 if music_filtered and pcm.size < 2 * ASR_RATE:
                     pcm = np.pad(pcm, (2400, 2400))
-                if preview is None:
-                    text = await self.svc.recognizer.transcribe(pcm)
-                else:
-                    text = await self.svc.recognizer.transcribe(pcm, prepared=preview.task)
+                recognizer = self.svc.recognizer
+                options = {"stats": stats} if isinstance(recognizer, Recognizer) else {}
+                if preview is not None:
+                    options["prepared"] = preview.task
+                text = await recognizer.transcribe(pcm, **options)
             else:
                 text = ""
         except Exception:
@@ -752,7 +772,6 @@ class UniproxySession:
         if req.wake_ack and req.decoder.pcm.size < 19200 and re.fullmatch(r"\s*(?:ну|но)[\s,.!?]*", text, re.I):
             text = ""
         text = _strip_wake_word(text)
-        stats = getattr(getattr(self.svc, "recognizer", None), "last_decode", None)
         assistant = getattr(self.svc, "assistant", None)
         if text:
             self._last_female = await asyncio.to_thread(_speaker_female, pcm)
@@ -806,7 +825,9 @@ class UniproxySession:
                                                          req.sequence_number, "", speech="", should_listen=False))
                     return
         timing = None
-        if isinstance(stats, dict):
+        if stats:
+            if preview is not None and preview.complete and stats.get("prepared"):
+                stats["full_clip"] = True
             if reason == "vad" and detector is req.detector and isinstance(detector, EndpointDetector):
                 quiet_ms = detector.trailing_quiet_ms()
                 if quiet_ms is not None:
@@ -1618,6 +1639,7 @@ class UniproxySession:
                         and (b"OpusHead" not in data or data.count(b"OggS") > 2)):
                     timing.stats["reply_ms"] = round((time.monotonic() - timing.started) * 1000)
                     self._voice_timing = None
+                    self.svc.recognizer.note_reply(timing.stats["reply_ms"], timing.stats.get("quiet_ms"))
                 previous = getattr(self, "_speech_reference", None) if first_audio else None
                 self._forget_reference()
                 self._speech_reference = overlap.append_speech(previous, pcm, rate)

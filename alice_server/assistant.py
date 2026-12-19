@@ -1109,10 +1109,19 @@ class Assistant:
                 ctx = {}
         if ctx.get("pending") == "vacuum_room":
             from .vacuum import ROOM_ALIASES, VacuumCommand
+            # One reply only. A later bare room after a change of topic is not consent.
+            self.store.set_context(device)
+            if t in ("нет", "не нужно", "отбой", "передумал", "передумала", "нет не надо"):
+                return Reply("Хорошо, ничего не меняю.")
             room = ROOM_ALIASES.get(re.sub(r"^(?:в|на) ", "", t))
             if room or t in ("везде", "все комнаты", "всю квартиру"):
-                self.store.set_context(device)
-                return Reply(await self.svc.vacuum.execute(VacuumCommand(room or "все", ctx["mode"])))
+                command = VacuumCommand(room or "все", ctx["mode"])
+                speech = await self.svc.vacuum.execute(command)
+                if getattr(self.svc.vacuum, "last_ok", False):
+                    self.store.set_setting(device, "vacuum_last",
+                                           {"room": command.room, "mode": command.mode, "ts": time.time()})
+                return Reply(speech)
+            ctx = {}
         if (ctx.get("pending") == "media_choice" and dialog and ctx.get("dialog") == dialog
                 and self.store.context(device, ttl=media_choices.TTL) != ctx):
             self.store.set_context(device)
@@ -1697,12 +1706,13 @@ class Assistant:
         if cooked is not None:
             return cooked
         # Передаём неоднозначную комнату в общую краткую память разговора.
-        from .vacuum import VacuumCommand, match as vacuum_match
+        from .vacuum import ROOM_LABELS, VacuumCommand, match as vacuum_match
         v = vacuum_match(t)
         if v and v.action == "clean" and v.room is None:
             # Недавняя команда уборки подсказывает комнату без переспрашивания.
             last = self.store.setting(device, "vacuum_last")
-            if isinstance(last, dict) and last.get("room") and time.time() - float(last.get("ts") or 0) <= 600:
+            if (v.reuse_last and isinstance(last, dict) and last.get("room") in ROOM_LABELS
+                    and isinstance(last.get("ts"), (float, int)) and 0 <= time.time() - last["ts"] <= 600):
                 return Reply(await self.svc.vacuum.execute(VacuumCommand(last["room"], v.mode)))
             self.store.set_context(device, pending="vacuum_room", mode=v.mode, dialog=dialog, ts=time.time())
             return Reply("Какую комнату убрать: коридор, кабинет, прихожую, кухню, спальню или гостиную?", True)

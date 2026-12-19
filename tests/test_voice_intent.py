@@ -101,6 +101,75 @@ class VoiceIntentTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("хлеб", await self.say("Список покупок покажи"))
         self.assertEqual(self.model, [])
 
+    async def test_cancelled_device_request_never_reuses_previous_destination(self):
+        await self.say("Уберись")
+        robot = self.session.svc.vacuum.execute
+        self.assertEqual(robot.await_args.args[0].room, "все")
+        robot.reset_mock()
+        for phrase in ("Убери кухню. Нет, не надо.", "Помой кухню, я передумала",
+                       "Убери спальню, хотя нет", "Отправь пылесос, отбой",
+                       "Убери лоток нет не нужно", "Почисти лоток, не надо",
+                       "Выключи телевизор. Нет, не надо.", "Включи телевизор, отбой"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("ничего не меняю", await self.say(phrase))
+                self.assertNotEqual(self.f.a.store.context("speaker").get("pending"), "vacuum_room")
+        robot.assert_not_awaited()
+        self.session.svc.lotok.clean.assert_not_awaited()
+        self.f.emby.execute.assert_not_awaited()
+        self.assertEqual(self.model, [])
+
+    async def test_one_cleaning_action_only_for_a_clear_room_correction(self):
+        robot = self.session.svc.vacuum.execute
+        for phrase, target, mode in (
+                ("Убери кухню, нет, лучше спальню", "спальня", "vacuum"),
+                ("Помой не кабинет, а гостиную", "гостиная", "mop"),
+                ("Отправь пылесос мыть на кухню, нет, в прихожую", "прихожая", "mop"),
+                ("Убери кухню. Нет, не кухню, а коридор", "коридор", "vacuum")):
+            with self.subTest(phrase=phrase):
+                robot.reset_mock()
+                await self.say(phrase)
+                robot.assert_awaited_once()
+                command = robot.await_args.args[0]
+                self.assertEqual((command.room, command.mode, command.action), (target, mode, "clean"))
+                self.assertEqual(self.f.a.store.setting("speaker", "vacuum_last")["room"], target)
+        self.assertEqual(self.model, [])
+
+    async def test_ambiguous_request_requires_fresh_room_and_respects_mode(self):
+        robot = self.session.svc.vacuum.execute
+        await self.say("Уберись")
+        robot.reset_mock()
+        for phrase in ("Помой балкон", "Убери кухню или спальню", "Убери кухню нет не кабинет а спальню",
+                       "Убери на", "Убери кухню нет лучше балкон"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("Какую комнату", await self.say(phrase))
+                robot.assert_not_awaited()
+                await self.say("Нет")
+                self.assertNotEqual(self.f.a.store.context("speaker").get("pending"), "vacuum_room")
+        self.assertIn("Какую комнату", await self.say("Помой балкон"))
+        await self.say("На кухне")
+        robot.assert_awaited_once()
+        command = robot.await_args.args[0]
+        self.assertEqual((command.room, command.mode), ("кухня", "mop"))
+        robot.reset_mock()
+        await self.say("А теперь убери")
+        robot.assert_awaited_once()
+        command = robot.await_args.args[0]
+        self.assertEqual((command.room, command.mode), ("кухня", "vacuum"))
+
+    async def test_room_prompt_cannot_outlive_a_topic_change_or_cancellation(self):
+        for phrase in ("Сколько сейчас времени?", "Убери кухню, нет, не надо"):
+            with self.subTest(phrase=phrase):
+                self.assertIn("Какую комнату", await self.say("Помой балкон"))
+                await self.say(phrase)
+                self.assertNotEqual(self.f.a.store.context("speaker").get("pending"), "vacuum_room")
+                self.session.svc.vacuum.execute.assert_not_awaited()
+
+    def test_device_refusal_is_not_extracted_from_dictation_or_titles(self):
+        for phrase in ("Запиши заметку убери лоток нет не надо", "Напомни завтра что мыть кухню не надо",
+                       "Включи песню «Убери кухню, отбой»"):
+            with self.subTest(phrase=phrase):
+                self.assertFalse(interpret_voice(phrase).declined)
+
     async def test_indirect_household_commands_use_only_corresponding_adapters(self):
         await self.say("Нужно убрать кухню")
         command = self.session.svc.vacuum.execute.await_args.args[0]

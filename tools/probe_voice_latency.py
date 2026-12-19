@@ -36,9 +36,9 @@ QUESTIONS = (
 )
 
 
-async def play_input(session, pages):
+async def play_input(session, pages, detector=EndpointDetector):
     """Feed Opus in real time. Route the final transcript to chat only, never dispatch actions."""
-    request = VoiceRequest("probe", 1, "trial", 1, False, OpusStreamDecoder(), EndpointDetector(session.cfg.asr))
+    request = VoiceRequest("probe", 1, "trial", 1, False, OpusStreamDecoder(), detector(session.cfg.asr))
     session._voice = {1: request}
     session._answer = session._conversation
     session._current = None
@@ -53,7 +53,79 @@ async def play_input(session, pages):
     raise RuntimeError("The voice detector did not finalize the recording")
 
 
-async def probe(tmp, stream=False):
+class QuestionOnlyDetector(EndpointDetector):
+    """Baseline with the original short-question path, without full-clip previews."""
+
+    def tail_complete(self, marker):
+        return False
+
+
+async def probe_commands(cfg, tmp):
+    """Compare two passes of the same audio, with no dialog, device handlers or cloud."""
+    cases = (
+        "Останови пылесос.", "Выключи телевизор.", "Поставь таймер на пять минут.",
+        "Продолжи фильм.", "Сделай потише.", "Убери лоток.",
+        "Поставь музыку на паузу.", "Отправь пылесос на кухню.",
+    )
+    question, correction = "Сколько сейчас времени?", "Нет, не надо."
+    rec = Recognizer(cfg.asr)
+    rec._transcribe_openai = Mock(side_effect=RuntimeError("Cloud disabled for probe"))
+    await asyncio.to_thread(rec.load)
+    tts = Synthesizer(cfg.tts, Path(tmp))
+    timings = {"baseline": [], "early": []}
+    hits = 0
+
+    async def replay(pages, detector):
+        session = UniproxySession.__new__(UniproxySession)
+        session.session_id = session.device_id = "isolated"
+        session.cfg = cfg
+        session._tasks = set()
+        session.send_json = AsyncMock()
+        session._conversation = AsyncMock()
+        session.svc = SimpleNamespace(recognizer=rec)
+        rec.last_decode = None
+        await play_input(session, pages, detector)
+        session._conversation.assert_awaited_once()
+        return session._conversation.await_args.args[-1], rec.last_decode
+
+    try:
+        # Alternate order to distribute startup and load effects. Both modes use identical Opus pages.
+        modes = [("baseline", QuestionOnlyDetector), ("early", EndpointDetector)]
+        for index, phrase in enumerate((*cases, question, correction)):
+            enc = OggOpusStreamEncoder()
+            data = enc.silence(.3)
+            if phrase == correction:
+                data += enc.add(*await tts.synth_pcm("Выключи телевизор.")) + enc.silence(.48)
+            data += enc.add(*await tts.synth_pcm(phrase)) + enc.silence(1.7) + enc.close()
+            pages = split_ogg_pages(data, max_chunk=1)
+            texts = []
+            for name, detector in (modes if index % 2 == 0 else modes[::-1]):
+                text, stats = await replay(pages, detector)
+                texts.append(text)
+                print(f"{name} wait={stats['ms']}ms full_clip={stats.get('full_clip', False)} {text}")
+                if phrase == correction:
+                    if stats.get("prepared") or not re.search("телевизор.*нет.*надо", text, re.I):
+                        raise RuntimeError("Late correction was lost")
+                elif phrase == question:
+                    if not stats.get("prepared") or stats.get("full_clip"):
+                        raise RuntimeError("Short question preview was missed")
+                else:
+                    timings[name].append(stats["ms"])
+                    if name == "early" and stats.get("full_clip"):
+                        hits += 1
+            if texts[0] != texts[1]:
+                raise RuntimeError("Transcripts differ")
+        rec._transcribe_openai.assert_not_called()
+        for mode, times in timings.items():
+            print(f"{mode} median_asr_wait={statistics.median(times)}ms")
+        print(f"full_clip={hits}/{len(cases)}")
+        return int(not hits)
+    finally:
+        if tts._client:
+            await tts._client.aclose()
+
+
+async def probe(tmp, stream=False, commands=False):
     cfg = load_config()
     cfg.server.data_dir = tmp
     cfg.memory.enabled = cfg.tts.cache = False
@@ -64,8 +136,12 @@ async def probe(tmp, stream=False):
     if (cfg.tts.engine != "openai" or url.scheme != "http" or url.hostname not in ("127.0.0.1", "::1")
             or url.username is not None or url.query or url.fragment):
         raise RuntimeError("Local voice required")
-    if stream and (cfg.asr.engine != "gigaam" or not cfg.asr.preload_local or not cfg.asr.quick_questions):
+    if (stream or commands) and (cfg.asr.engine != "gigaam" or not cfg.asr.preload_local or not cfg.asr.quick_questions):
         raise RuntimeError("Streaming probe requires preloaded GigaAM and quick_questions")
+    if commands:
+        if not cfg.asr.preview_questions:
+            raise RuntimeError("Command comparison requires preview_questions")
+        return await probe_commands(cfg, tmp)
     dialog = Dialog(cfg.llm)
     if not dialog._local_cache() or cfg.llm.local_race_ms <= 0 or cfg.llm.base_url == "echo":
         await dialog._client.aclose()
@@ -187,9 +263,11 @@ async def probe(tmp, stream=False):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stream", action="store_true", help="Feed local speech through the real Opus and VAD path")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--commands", action="store_true", help="Compare local command decoding on identical audio")
+    modes.add_argument("--stream", action="store_true", help="Feed local speech through the real Opus and VAD path")
     args = parser.parse_args()
     if os.environ.get("KOLONKA_LIVE_E2E") != "1":
         sys.exit("Set KOLONKA_LIVE_E2E=1 to run this GPU load test")
     with tempfile.TemporaryDirectory() as tmp, patch("alice_server.webtools.context_for", AsyncMock(return_value=None)):
-        sys.exit(asyncio.run(probe(tmp, args.stream)))
+        sys.exit(asyncio.run(probe(tmp, args.stream, args.commands)))

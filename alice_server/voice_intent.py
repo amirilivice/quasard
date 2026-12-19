@@ -190,6 +190,24 @@ def _conversational(text: str) -> str:
     return text
 
 
+_DEVICE_CANCEL = re.compile(
+    r" (?:ой |но )?(?:хотя |все таки )?(?:нет )?(?:пока )?"
+    r"(?:не надо|не нужно|не стоит|не убирай|не мой|не отправляй|не запускай|не выключай|не включай|"
+    r"не останавливай|не чисти|отбой|отмена|(?:я )?передумала?)$| (?:ой|хотя) нет$")
+
+
+def _device_cancel(phrase: str) -> bool:
+    suffix = _DEVICE_CANCEL.search(phrase)
+    if not suffix:
+        return False
+    from . import lotok, vacuum
+    command = phrase[:suffix.start()]
+    if lotok.match(command) or re.fullmatch(r"(?:включи|выключи) (?:телевизор|тв)", command):
+        return True
+    robot = vacuum.match(command)
+    return bool(robot and (robot.room or robot.reuse_last or robot.action != "clean"))
+
+
 _RETRACTED = re.compile(r"(?:\b(?:ой|нет|хотя|все таки) )+(?:не надо|не нужно|не ставь|не добавляй|"
                         r"не буди|не напоминай|не включай|отбой|отмена)$|\b(?:я )?передумала?$")
 _CHANGE = re.compile(r"^(?:(?:ты |а )?(?:можешь |не могла бы ты )?)"
@@ -205,6 +223,8 @@ def interpret_voice(text: str) -> VoiceIntent:
         return VoiceIntent(text, declined=True)
     intent = _interpret(_conversational(text.strip()))
     phrase = normal(intent.text).removesuffix(" пожалуйста")
+    if not re.search(r'[«»"“”]', text) and _device_cancel(phrase):
+        return VoiceIntent(text, declined=True)
     if _CHANGE.match(phrase) and not re.search(r'[«»"]', text):
         if _RETRACTED.search(phrase) or re.search(
                 r"\b(?:не ставь|не буди|не добавляй|или нет|или лучше не надо)$", phrase):
