@@ -738,7 +738,7 @@ GigaAM, паузу облачного распознавания, движок �
 
 ```bash
 KOLONKA_LIVE_E2E=1 ALICE_LLM_PRELOAD_FALLBACK=true ALICE_LLM_LOCAL_RACE_MS=100 \
-  ALICE_TTS_PRELOAD_LOCAL=true systemd-run --quiet --scope --slice=-.slice --property=MemoryLow=1536M \
+  ALICE_TTS_PRELOAD_LOCAL=true systemd-run --quiet --scope --slice=-.slice --property=MemorySwapMax=0 --property=MemoryLow=1536M \
   .venv/bin/python -u tools/probe_voice_latency.py
 ```
 
@@ -776,6 +776,11 @@ KOLONKA_LIVE_E2E=1 ALICE_LLM_PRELOAD_FALLBACK=true ALICE_LLM_LOCAL_RACE_MS=100 \
 долю процессорного времени при конкуренции с фоновыми задачами. `MemoryLow=1536M`
 снижает вероятность вытеснения загруженной GigaAM при нехватке памяти. Это мягкая
 защита занятых страниц памяти. Свободную память могут использовать другие процессы.
+Дополнительно `MemorySwapMax=0` исключает выгрузку памяти моста в swap. Это
+требует места для постоянно загруженной модели. На домашнем сервере при загрузке
+моста зарегистрирован пик около 2 ГиБ. На машине с меньшим объёмом ОЗУ можно
+убрать строку `MemorySwapMax` из `asr.conf` и перезапустить мост после обновления
+конфигурации systemd.
 Отдельно выключить распознавание в паузе можно через `ALICE_ASR_PREVIEW_QUESTIONS=false`.
 
 Для нагрузочной проверки с входящим звуком задайте параметры перед запуском
