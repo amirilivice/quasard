@@ -18,4 +18,3 @@ class StationTests(unittest.TestCase):
     def test_ordinary_commands_are_not_hijacked(self):
         for text in ("Включи телевизор", "Запиши заметку поменяй озвучку на LostFilm", "Что сегодня вышло", "Скачай"):
             self.assertIsNone(parse(text))
-

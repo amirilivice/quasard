@@ -41,4 +41,3 @@ async def shared(action, account):
         result = await request(action)
         if not result.startswith(("Нет ответа от TorrMon", "Сейчас на Samsung нет видео")):
             return result
-
